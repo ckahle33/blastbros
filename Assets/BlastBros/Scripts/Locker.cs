@@ -53,6 +53,7 @@ namespace BlastBros
                 extra = Read("Extra", original.extra, BroModel.Extras.Length)
             };
             preferred = Read("Rocket", 0, Rockets.All.Length);
+            if (preferred == Rockets.Clingy) preferred = 0;
             savedFinish = Read("Finish", 0, finishes.Length);
             player.model.outfit = draft;
             if (player.model.transform.childCount > 0) player.model.Build();
@@ -152,7 +153,7 @@ namespace BlastBros
             colors.highlightedColor = new Color(0.90f, 0.88f, 1f);
             colors.pressedColor = new Color(0.74f, 0.70f, 0.94f);
             button.colors = colors;
-            button.onClick.AddListener(() => Sfx.PlayUI(Sfx.Click));
+            button.onClick.AddListener(() => Sfx.PlayUI(Cue.Click));
             button.onClick.AddListener(action);
             var label = Label(image.transform, text, 0, 0, height >= 78 ? 42 : 36);
             label.rectTransform.sizeDelta = new Vector2(width - 8, height);
@@ -181,7 +182,7 @@ namespace BlastBros
                 button.targetGraphic = chip;
                 button.onClick.AddListener(() => {
                     if (body) draft.body = index; else draft.accent = index;
-                    Sfx.PlayUI(Sfx.Click);
+                    Sfx.PlayUI(Cue.Click);
                     ShowGear();
                 });
                 chips[i] = chip;
@@ -247,7 +248,7 @@ namespace BlastBros
             for (int i = 0; i < weapons.Length; i++)
                 weapons[i].color = i == selected ? Palette.Sun : Color.white;
             var def = Rockets.All[selected];
-            weaponName.text = "START WITH  /  " + def.name.ToUpperInvariant();
+            weaponName.text = selected == Rockets.Clingy ? "CLINGY  /  PICKUP ONLY" : "START WITH  /  " + def.name.ToUpperInvariant();
             if (displayed != selected)
             {
                 if (rocket)
@@ -269,7 +270,8 @@ namespace BlastBros
         {
             if (onWeapons)
             {
-                selected = Random.Range(0, weapons.Length);
+                selected = Random.Range(0, weapons.Length - 1);
+                if (selected >= Rockets.Clingy) selected++;
                 pickedWeapon = true;
                 paint = Random.Range(0, finishes.Length);
                 ShowWeapon();
@@ -300,7 +302,7 @@ namespace BlastBros
             {
                 player.model.outfit = draft;
                 if (player.gameObject.activeInHierarchy) player.model.Build();
-                if (pickedWeapon) player.RocketIndex = preferred = selected;
+                if (pickedWeapon && selected != Rockets.Clingy) player.RocketIndex = preferred = selected;
                 savedFinish = paint;
                 Paint(held, paint);
                 PlayerPrefs.SetInt(Key + "Body", draft.body);
@@ -311,7 +313,7 @@ namespace BlastBros
                 PlayerPrefs.SetInt(Key + "Rocket", preferred);
                 PlayerPrefs.SetInt(Key + "Finish", savedFinish);
                 PlayerPrefs.Save();
-                Sfx.PlayUI(Sfx.Ding);
+                Sfx.PlayUI(Cue.Ding);
             }
             panel.SetActive(false);
             menu.SetActive(true);

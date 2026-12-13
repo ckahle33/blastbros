@@ -96,15 +96,26 @@ namespace BlastBros
             if (c.control != null && int.TryParse(c.control.name, out int n) && n >= 1 && n <= Rockets.All.Length) Select(n - 1);
         }
 
-        public void Cycle(int dir) => Select((bro.RocketIndex + dir + Rockets.All.Length) % Rockets.All.Length);
+        public void Cycle(int dir)
+        {
+            int n = Rockets.All.Length;
+            int next = (bro.RocketIndex + dir + n) % n;
+            if (next == Rockets.Clingy && !bro.HasClingy) next = (next + dir + n) % n;
+            Select(next);
+        }
 
         public void Select(int index)
         {
             var loop = GameLoop.Instance;
             if (!loop || loop.Paused || loop.State != RunState.Running) return;
+            if (index == Rockets.Clingy && !bro.HasClingy)
+            {
+                if (Hud.Instance) Hud.Instance.Show("FIND CLINGY!", Palette.PlatformDark);
+                return;
+            }
             if (index == bro.RocketIndex) return;
             bro.RocketIndex = index;
-            Sfx.PlayUI(Sfx.Click);
+            Sfx.Play(Cue.Swap, transform.position, .5f, local: true);
         }
 
         void Update()
@@ -122,6 +133,8 @@ namespace BlastBros
 
             Vector2 delta = mouseLook * mouseSensitivity + stickLook * stickSensitivity * Time.deltaTime;
             mouseLook = Vector2.zero;
+            delta *= Options.Sensitivity * .01f;
+            if (Options.Invert) delta.y = -delta.y;
             bro.yaw += delta.x;
             bro.pitch = Mathf.Clamp(bro.pitch - delta.y, -88f, 88f);
 

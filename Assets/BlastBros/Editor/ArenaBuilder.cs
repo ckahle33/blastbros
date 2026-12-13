@@ -46,7 +46,7 @@ namespace BlastBros.EditorTools
             var spawns = Spawns();
             var (player, bots) = Bros();
             var titleCam = Cameras(player);
-            Systems(player, bots, spawns, titleCam);
+            Systems(player, bots, spawns, titleCam, arena.gameObject);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
@@ -496,11 +496,12 @@ namespace BlastBros.EditorTools
 
         // ---------- game systems & UI ----------
 
-        static void Systems(Bro player, Bro[] bots, Transform[] spawns, CinemachineCamera titleCam)
+        static void Systems(Bro player, Bro[] bots, Transform[] spawns, CinemachineCamera titleCam, GameObject arena)
         {
             var gameGo = new GameObject("Game");
             var loop = gameGo.AddComponent<GameLoop>();
             loop.player = player;
+            loop.originalArena = arena;
             loop.bots.AddRange(bots);
             loop.spawnPoints = spawns;
             loop.titleCamera = titleCam;

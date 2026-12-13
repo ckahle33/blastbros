@@ -14,6 +14,8 @@ namespace BlastBros
         [Header("Identity")]
         public string displayName = "Bro";
         public bool isPlayer;
+        public int Team { get; internal set; } = -1;
+        public bool AlliedWith(Bro other) => Team >= 0 && other && other != this && Team == other.Team;
         public BroModel model;
         public Transform head;              // eye pivot: pitch lives here
 
@@ -43,19 +45,71 @@ namespace BlastBros
         public float Percent { get; set; }
         public int Score { get; set; }
         public int Falls { get; set; }
+        public int FallPenalties { get; internal set; }
+        public int Yeets => Score + FallPenalties;
         public float Stun { get; private set; }
         public bool Grounded { get; private set; }
         public bool Alive { get; private set; } = true;
         public Bro LastHitBy { get; private set; }
         public float LastHitTime { get; private set; } = -99f;
         public float NextFireTime { get; set; }
-        public int RocketIndex { get; set; }
+        int normalSlot;
+        bool clingySelected;
+        public int RocketIndex
+        {
+            get => clingySelected && HasClingy ? Rockets.Clingy : normalSlot;
+            set
+            {
+                if (value == Rockets.Clingy) { clingySelected = HasClingy; return; }
+                normalSlot = value;
+                clingySelected = false;
+            }
+        }
+        public bool HasClingy { get; private set; }
+        public float SpeedUntil { get; private set; }
+        public float ShieldUntil { get; private set; }
+        public float LastCooldown { get; set; }
+        internal void SpendClingy() => HasClingy = clingySelected = false;
+
+        internal bool Collect(Reward item)
+        {
+            if (!Alive) return false;
+            switch (item)
+            {
+                case Reward.Clingy:
+                    if (HasClingy) return false;
+                    HasClingy = true;
+                    break;
+                case Reward.Speed:
+                    if (SpeedUntil > Time.time) return false;
+                    SpeedUntil = Time.time + 8f;
+                    break;
+                case Reward.Shield:
+                    if (ShieldUntil > Time.time) return false;
+                    ShieldUntil = Time.time + 12f;
+                    break;
+                case Reward.Heal:
+                    if (Percent <= 0) return false;
+                    Percent = Mathf.Max(0, Percent - 30);
+                    break;
+                default: return false;
+            }
+            return true;
+        }
+
+        void ClearRewards()
+        {
+            SpendClingy();
+            SpeedUntil = ShieldUntil = 0;
+        }
         public bool InLowGravity { get; private set; }
 
         public event System.Action Jumped, Landed, Launched;
 
         CharacterController cc;
         bool wasGrounded;
+        internal const float RespawnDelay = 1.6f;
+        internal float RespawnRemaining => Mathf.Max(0f, respawnAt - Time.time);
         float respawnAt = -1f;
 
         public CharacterController Controller => cc;
@@ -74,7 +128,11 @@ namespace BlastBros
 
             if (!Alive)
             {
-                if (respawnAt > 0 && Time.time >= respawnAt) Respawn();
+                if (respawnAt > 0 && Time.time >= respawnAt)
+                {
+                    Respawn();
+                    if (isPlayer) Sfx.Play(Cue.Return, transform.position, .55f, local: true);
+                }
                 return;
             }
 
@@ -93,7 +151,7 @@ namespace BlastBros
         void Step(float dt)
         {
             Vector3 wish = Quaternion.Euler(0, yaw, 0) * new Vector3(moveInput.x, 0, moveInput.y);
-            float wishSpeed = Mathf.Clamp01(wish.magnitude) * maxSpeed;
+            float wishSpeed = Mathf.Clamp01(wish.magnitude) * maxSpeed * (Time.time < SpeedUntil ? 1.4f : 1f);
             if (wish.sqrMagnitude > 1e-4f) wish.Normalize();
             bool canControl = Stun <= 0;
 
@@ -102,7 +160,7 @@ namespace BlastBros
                 // Jump before friction: holding jump bunny-hops without losing speed.
                 velocity.y = jumpSpeed;
                 Grounded = false;
-                if (isPlayer) Sfx.Play(Sfx.Jump, transform.position, 0.5f);
+                if (isPlayer) Sfx.Play(Cue.Jump, transform.position, 0.5f);
                 Jumped?.Invoke();
             }
 
@@ -131,7 +189,7 @@ namespace BlastBros
                 else
                 {
                     if (isPlayer && velocity.y < -5f)
-                        Sfx.Play(Sfx.Land, transform.position, Mathf.InverseLerp(4f, 20f, -velocity.y) * 0.7f);
+                        Sfx.Play(Cue.Land, transform.position, Mathf.InverseLerp(4f, 20f, -velocity.y) * 0.7f);
                     Landed?.Invoke();
                 }
             }
@@ -174,7 +232,7 @@ namespace BlastBros
                 if (into < -2f)
                 {
                     velocity -= n * into * 1.7f;
-                    Sfx.Play(Sfx.Bonk, hit.point, 0.6f);
+                    Sfx.Play(Cue.Bonk, hit.point, 0.6f);
                 }
             }
         }
@@ -183,19 +241,27 @@ namespace BlastBros
         public void TakeBlast(Vector3 impulse, float damage, Bro from)
         {
             if (!Alive) return;
-            if (from != null && from != this)
+            if (Time.time < ShieldUntil)
+            {
+                ShieldUntil = 0;
+                Sfx.Play(Cue.Boing, Center, .65f, local: isPlayer);
+                if (isPlayer && Hud.Instance) Hud.Instance.Show("BLOCKED!", Palette.SkyHorizon);
+                return;
+            }
+            if (from != null)
             {
                 Percent += damage;
-                LastHitBy = from;
+                LastHitBy = from == this || AlliedWith(from) ? null : from;
                 LastHitTime = Time.time;
                 impulse *= 1f + Percent / 90f;
             }
             velocity += impulse;
             Grounded = false;
             float strength = impulse.magnitude;
-            if (from != this && strength > 14f)
+            if (strength > 14f)
             {
                 Stun = Mathf.Clamp(strength * 0.045f, 0.3f, 2.2f);
+                if (isPlayer) Sfx.Play(Cue.Tumble, transform.position, .65f, local: true);
                 Launched?.Invoke();
             }
         }
@@ -203,23 +269,29 @@ namespace BlastBros
         void RingOut()
         {
             Alive = false;
-            Falls++;
+            ClearRewards();
             var killer = (LastHitBy != null && Time.time - LastHitTime < 8f) ? LastHitBy : null;
             if (model) model.gameObject.SetActive(false);
             cc.enabled = false;
-            respawnAt = Time.time + 1.6f;
-            if (isPlayer) Sfx.PlayUI(Sfx.Whistle, 0.7f);
-            else Sfx.Play(Sfx.Whistle, transform.position, 0.8f);
+            respawnAt = Time.time + RespawnDelay;
+            if (isPlayer) Sfx.Play(Cue.Whistle, transform.position, .7f, local: true);
+            else Sfx.Play(Cue.Whistle, transform.position, 0.8f);
             GameLoop.Instance?.ReportRingOut(this, killer);
         }
 
         public void Respawn()
         {
+            ClearRewards();
+            moveInput = Vector2.zero;
+            jumpHeld = false;
+            if (TryGetComponent(out BotBrain bot)) bot.ResetDecisions();
             var spawn = GameLoop.Instance ? GameLoop.Instance.PickSpawn(this) : Vector3.up;
             cc.enabled = false;
             transform.position = spawn;
             cc.enabled = true;
             velocity = Vector3.zero;
+            Grounded = wasGrounded = false;
+            InLowGravity = false;
             Percent = 0;
             Stun = 0;
             LastHitBy = null;
@@ -231,8 +303,10 @@ namespace BlastBros
 
         public void ResetForRun()
         {
+            pitch = 0f;
             Score = 0;
             Falls = 0;
+            FallPenalties = 0;
             NextFireTime = 0;
             Respawn();
         }

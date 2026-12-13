@@ -12,6 +12,9 @@ namespace BlastBros
         public Vector3 launchVelocity = new Vector3(0, 18, 0);
         public float radius = 1.4f;
         float squashT;
+        Vector3 restScale;
+
+        void Awake() => restScale = transform.localScale;
 
         void OnEnable() => pads.Add(this);
         void OnDisable() => pads.Remove(this);
@@ -26,7 +29,7 @@ namespace BlastBros
                 {
                     bro.velocity = pad.launchVelocity;
                     pad.squashT = 1f;
-                    Sfx.Play(Sfx.Pad, pad.transform.position, 0.8f);
+                    Sfx.Play(Cue.Pad, pad.transform.position, 0.8f);
                     return;
                 }
             }
@@ -36,7 +39,7 @@ namespace BlastBros
         {
             squashT = Mathf.MoveTowards(squashT, 0, Time.deltaTime * 4f);
             float s = 1f + Mathf.Sin(squashT * Mathf.PI) * 0.35f;
-            transform.localScale = new Vector3(s, 1f / s, s);
+            transform.localScale = Vector3.Scale(restScale, new Vector3(s, 1f / s, s));
         }
     }
 }

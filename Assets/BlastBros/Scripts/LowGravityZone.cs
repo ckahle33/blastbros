@@ -33,7 +33,7 @@ namespace BlastBros
             zone.radius = radius;
             zone.life = life;
             zone.CreateRing();
-            Sfx.Play(Sfx.Moon, at, 0.65f);
+            Sfx.Play(Cue.Moon, at, 0.39f);
         }
 
         void CreateRing()
@@ -51,13 +51,14 @@ namespace BlastBros
             ring = quad.GetComponent<Renderer>();
             ring.sharedMaterial = loop.GravityRingMaterial;
             ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            properties = new MaterialPropertyBlock();
             UpdateOpacity();
         }
 
         void UpdateOpacity()
         {
             if (!ring || !GameLoop.Instance) return;
+            // The renderer survives a Play Mode reload, but its managed property block does not.
+            properties ??= new MaterialPropertyBlock();
             // Keep the boundary at its gameplay radius throughout the fade.
             float fade = Mathf.SmoothStep(0f, 1f, Mathf.Min(age / 0.22f, (life - age) / 0.65f));
             properties.SetFloat(Opacity, GameLoop.Instance.gravityRingOpacity * fade);

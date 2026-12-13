@@ -84,12 +84,23 @@ namespace BlastBros
 
         static float lastWordTime = -99f;
 
+        public void ClearPuffs()
+        {
+            foreach (var puff in live)
+            {
+                puff.t.gameObject.SetActive(false);
+                pool.Push(puff.t.gameObject);
+            }
+            live.Clear();
+            lastWordTime = -99f;
+        }
+
         public static void Shake(Vector3 pos, float strength)
         {
             if (Instance == null || Instance.impulse == null) return;
             var cam = Camera.main;
             float dist = cam ? Vector3.Distance(cam.transform.position, pos) : 0f;
-            float k = strength * Mathf.Clamp01(1f - dist / 30f);
+            float k = strength * (Options.Shake * .01f) * Mathf.Clamp01(1f - dist / 30f);
             if (k <= 0.02f) return;
             Instance.impulse.GenerateImpulseWithVelocity(Random.insideUnitSphere.normalized * 0.35f * k);
         }

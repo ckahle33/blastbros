@@ -15,6 +15,22 @@ namespace BlastBros
         void OnEnable() { if (rb) All.Add(rb); }
         void OnDisable() { All.Remove(rb); }
 
+        public void ResetPosition()
+        {
+            rb.position = home;
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+
+        float nextBounce;
+        void OnCollisionEnter(Collision collision)
+        {
+            float speed = collision.relativeVelocity.magnitude;
+            if (speed < 3f || Time.time < nextBounce) return;
+            nextBounce = Time.time + .12f;
+            Sfx.Play(Cue.Ball, transform.position, Mathf.Clamp(speed * .035f, .12f, .52f));
+        }
+
         void Update()
         {
             if (transform.position.y < -40f)

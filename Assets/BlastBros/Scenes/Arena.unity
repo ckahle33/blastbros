@@ -6713,6 +6713,7 @@ MonoBehaviour:
   ringOutGoal: 10
   matchSeconds: 180
   player: {fileID: 332646573}
+  originalArena: {fileID: 854564858}
   bots:
   - {fileID: 615455568}
   - {fileID: 979888544}

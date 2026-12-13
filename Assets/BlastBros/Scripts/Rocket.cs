@@ -13,6 +13,7 @@ namespace BlastBros
         float age, trailT;
         bool stuck;
         Transform stuckTo;
+        Bro target;
         Vector3 stuckOffset;
         Transform visual;
 
@@ -27,6 +28,7 @@ namespace BlastBros
             r.def = def;
             r.owner = owner;
             r.velocity = dir.normalized * def.speed;
+            if (def.homing > 0) r.PickTarget();
             r.bouncesLeft = def.bounces;
             r.visual = BuildVisual(go.transform, def);
             return r;
@@ -78,7 +80,7 @@ namespace BlastBros
             }
 
             velocity.y -= def.gravity * dt;
-            if (def.homing > 0) Home(dt);
+            if (target) Home(dt);
 
             Vector3 step = velocity * dt;
             float radius = 0.15f * def.scale;
@@ -90,7 +92,8 @@ namespace BlastBros
                 var h = hits[i];
                 if (h.collider.GetComponentInParent<Rocket>() != null) continue;
                 var bro = h.collider.GetComponent<Bro>();
-                if (bro != null && bro == owner) continue;
+                // Allow the shot to clear its owner before it can bounce back.
+                if (bro != null && bro == owner && age < .12f) continue;
                 if (h.distance < bestDist) { best = h; bestDist = h.distance; }
             }
 
@@ -104,7 +107,7 @@ namespace BlastBros
                     bouncesLeft--;
                     velocity = Vector3.Reflect(velocity, normal) * 0.82f;
                     transform.position = at + normal * 0.02f;
-                    Sfx.Play(Sfx.Boing, at, 0.5f, 1.4f);
+                    Sfx.Play(Cue.Boing, at, def == Rockets.Bomblet ? .17f : .54f, 1.22f - .14f * bouncesLeft);
                     return;
                 }
                 if (def.sticky)
@@ -114,7 +117,7 @@ namespace BlastBros
                     transform.position = at;
                     stuckOffset = stuckTo.InverseTransformPoint(at);
                     age = 0f;
-                    Sfx.Play(Sfx.Bonk, at, 0.7f, 0.7f);
+                    Sfx.Play(Cue.Stick, at, 0.7f);
                     return;
                 }
                 Explode(at, normal);
@@ -133,19 +136,33 @@ namespace BlastBros
             }
         }
 
-        void Home(float dt)
+        // Only a well-aimed shot gets help. A miss cannot pick up a new rival.
+        void PickTarget()
         {
-            Bro target = null;
-            float best = 40f;
+            Vector3 forward = velocity.normalized;
+            float best = .85f;
             foreach (var b in Bro.All)
             {
-                if (b == owner || !b.Alive) continue;
-                float d = Vector3.Distance(b.Center, transform.position);
-                if (d < best && Vector3.Dot((b.Center - transform.position).normalized, velocity.normalized) > 0.2f) { best = d; target = b; }
+                if (b == owner || !b.Alive || b.AlliedWith(owner)) continue;
+                Vector3 delta = b.Center - transform.position;
+                float alignment = Vector3.Dot(delta.normalized, forward);
+                if (alignment <= best || delta.magnitude > def.speed * def.fuse) continue;
+                if (Physics.Linecast(transform.position, b.Center, out var hit, ~0, QueryTriggerInteraction.Ignore)
+                    && hit.collider.GetComponent<Bro>() != b) continue;
+                best = alignment;
+                target = b;
             }
-            if (target == null) return;
-            Vector3 want = (target.Center - transform.position).normalized * def.speed;
-            velocity = Vector3.RotateTowards(velocity, want, def.homing * dt, def.speed * dt);
+        }
+
+        void Home(float dt)
+        {
+            Vector3 direction = (target.Center - transform.position).normalized;
+            if (!target.Alive || Vector3.Dot(direction, velocity.normalized) < .5f)
+            {
+                target = null;
+                return;
+            }
+            velocity = Vector3.RotateTowards(velocity, direction * def.speed, def.homing * dt, 0f);
         }
 
         public void Explode(Vector3 at, Vector3 normal)
@@ -173,7 +190,7 @@ namespace BlastBros
         public static void Explode(Vector3 at, RocketDef def, Bro owner)
         {
             Fx.Explosion(at, def.radius, def.color, owner, def.googly);
-            Sfx.PlayBlast(at, def.googly, def == Rockets.Bomblet);
+            Sfx.PlayBlast(at, def);
 
             foreach (var bro in Bro.All)
             {
@@ -188,9 +205,7 @@ namespace BlastBros
                 float falloff = 1f - (d / def.radius) * 0.6f;
                 Vector3 dir = (d > 0.01f ? to / d : Vector3.up) + Vector3.up * 0.35f;
                 dir.Normalize();
-                bool self = bro == owner;
-                float kb = def.knockback * falloff * (self ? 0.85f : 1f);
-                bro.TakeBlast(dir * kb, self ? 0f : def.damage * falloff, owner);
+                bro.TakeBlast(dir * (def.knockback * falloff), def.damage * falloff, owner);
             }
 
             int n = Physics.OverlapSphereNonAlloc(at, def.radius * 1.5f, near, ~0, QueryTriggerInteraction.Ignore);

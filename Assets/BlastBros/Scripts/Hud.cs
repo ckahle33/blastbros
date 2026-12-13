@@ -22,6 +22,11 @@ namespace BlastBros
         GameObject titlePanel, pausePanel, endPanel;
         TextMeshProUGUI endBanner, endStats;
         Locker locker;
+        SettingsPage settings;
+        MapEditor editor;
+        YeetCam yeetCam;
+        Button arenasTab, customTab, playButton;
+        bool customPage;
         InputAction cancel;
         Image fade;
         readonly List<(TextMeshProUGUI t, Vector3 world, float age)> words = new List<(TextMeshProUGUI, Vector3, float)>();
@@ -31,7 +36,7 @@ namespace BlastBros
 
         // Top: score card, timer badge, leader card.
         Image timerBadge;
-        TextMeshProUGUI timer, myScore, myLabel, leadScore, leadLabel;
+        TextMeshProUGUI timer, capLabel, myScore, myLabel, leadScore, leadLabel;
         RectTransform myPipRow, leadPipRow;
         readonly List<Image> myPips = new List<Image>(), leadPips = new List<Image>();
         // Kill feed chips.
@@ -43,7 +48,9 @@ namespace BlastBros
         int lastPct = -1;
         float shakeT;
         // Bottom center: rocket bar.
-        TextMeshProUGUI rocketName;
+        TextMeshProUGUI rocketName, charge, buffs;
+        Image purpleIcon;
+        int speedSeconds = -1, shieldSeconds = -1;
         readonly List<(RectTransform rt, Image fill, Image cooldown)> slots = new List<(RectTransform, Image, Image)>();
         // Crosshair.
         CanvasGroup crossGroup;
@@ -54,6 +61,7 @@ namespace BlastBros
         void Awake()
         {
             Instance = this;
+            Options.Load();
             displayFont = CreateFont(displayTypeface);
             labelFont = CreateFont(labelTypeface);
             Build();
@@ -70,7 +78,9 @@ namespace BlastBros
         void OnDestroy()
         {
             if (cancel != null) cancel.performed -= Cancel;
+            editor?.Dispose();
             locker?.Dispose();
+            yeetCam?.Dispose();
             if (Instance == this) Instance = null;
             foreach (var material in inkMats.Values) Destroy(material);
             if (displayFont) Destroy(displayFont);
@@ -80,14 +90,13 @@ namespace BlastBros
         void Start()
         {
             loop = GameLoop.Instance;
+            PickArena(loop.ArenaIndex);
             locker = new Locker(this, loop, root, portrait);
             cancel = InputSystem.actions.FindAction("UI/Cancel");
             if (cancel != null) cancel.performed += Cancel;
             loop.StateChanged += OnState;
             loop.PauseChanged += OnPause;
             loop.RingedOut += OnRingOut;
-            BuildPips(myPipRow, myPips, loop.ringOutGoal, Palette.Accent);
-            BuildPips(leadPipRow, leadPips, loop.ringOutGoal, Palette.Sun);
             OnState(loop.State);
         }
 
@@ -139,30 +148,291 @@ namespace BlastBros
             return img;
         }
 
-        // Which color a filled pip uses, per pip row.
-        readonly Dictionary<RectTransform, Color> pipOn = new Dictionary<RectTransform, Color>();
-
-        void BuildPips(RectTransform row, List<Image> pips, int count, Color on)
+        // A match starts once per scene. For long matches ten dots show
+        // fractional progress, so even a 100-point goal fits inside the card.
+        void BuildPips(RectTransform row, List<Image> pips, Color on)
         {
-            foreach (var p in pips) if (p) Destroy(p.gameObject);
-            pips.Clear();
+            int count = Mathf.Min(loop.ringOutGoal, 10);
             const float d = 18f, gap = 5f;
             float w = count * d + (count - 1) * gap;
             for (int i = 0; i < count; i++)
             {
                 var pip = Card(row, "Pip", Palette.Paper, new Vector2(0.5f, 0.5f), new Vector2(-w / 2 + d / 2 + i * (d + gap), 0), new Vector2(d, d), 2.5f, 0f, true);
-                pips.Add(pip);
+                var fill = Card(pip.transform, "Progress", on, Vector2.one * .5f, Vector2.zero,
+                    new Vector2(d, d), 0, 0, true);
+                fill.type = Image.Type.Filled;
+                fill.fillMethod = Image.FillMethod.Horizontal;
+                fill.fillOrigin = (int)Image.OriginHorizontal.Left;
+                fill.fillAmount = 0;
+                pips.Add(fill);
             }
-            pipOn[row] = on;
         }
 
-        void SetPips(RectTransform row, List<Image> pips, int n)
+        void SetPips(List<Image> pips, int score)
         {
-            var on = pipOn.TryGetValue(row, out var c) ? c : Palette.Accent;
-            for (int i = 0; i < pips.Count; i++) pips[i].color = i < n ? on : Palette.Paper;
+            float progress = score * (float)pips.Count / loop.ringOutGoal;
+            for (int i = 0; i < pips.Count; i++) pips[i].fillAmount = Mathf.Clamp01(progress - i);
         }
 
         // ---------- construction ----------
+
+        // Keep a clear view of the live arena to the right of the menu.
+        RectTransform titleLayout;
+        TextMeshProUGUI arenaTitle, ruleLabel, pausedArena, fighterNumber;
+        Button fewer, more, lowerCap, raiseCap;
+        TMP_InputField scoreCap;
+        readonly Button[] modes = new Button[4];
+        readonly TextMeshProUGUI[] teamPoints = new TextMeshProUGUI[4];
+        readonly List<(Image card, Image badge, TextMeshProUGUI number, TextMeshProUGUI name, TextMeshProUGUI hint, Button edit)> mapRows =
+            new List<(Image, Image, TextMeshProUGUI, TextMeshProUGUI, TextMeshProUGUI, Button)>();
+
+        void BuildTitle()
+        {
+            var mid = new Vector2(0.5f, 0.5f);
+            titlePanel = Panel("Title", 0.08f);
+            titleLayout = Rect("Picker", titlePanel.transform, mid, mid, Vector2.zero, Vector2.zero);
+            titleLayout.sizeDelta = new Vector2(1920, 1080);
+            var menu = Card(titleLayout, "Arena menu", Palette.Paper, mid, new Vector2(-588, 40),
+                new Vector2(640, 852), 5, 10).transform;
+            var name = Text(menu, "BLAST BROS", 103, mid, new Vector2(0, 338), Palette.Sun);
+            Ink(name, 0.30f);
+            name.rectTransform.localRotation = Quaternion.Euler(0, 0, 3f);
+            name.rectTransform.sizeDelta = new Vector2(600, 140);
+            name.enableAutoSizing = true;
+            name.fontSizeMin = 70;
+            name.fontSizeMax = 103;
+
+            arenasTab = Button(menu, "ARENAS", mid, new Vector2(-200, 232), new Vector2(162, 53),
+                () => ShowPage(false));
+            customTab = Button(menu, "MY MAPS", mid, new Vector2(-5, 232), new Vector2(182, 53),
+                () => ShowPage(true));
+            var shuffle = Button(menu, "RANDOM", mid, new Vector2(195, 232), new Vector2(172, 53), () => {
+                int count = Arenas.Maps.Length;
+                PickArena(loop.ArenaIndex >= count ? Random.Range(0, count) :
+                    (loop.ArenaIndex + Random.Range(1, count)) % count);
+            });
+            shuffle.image.color = Palette.Shadow;
+
+            for (int i = 0; i < Arenas.Maps.Length; i++)
+            {
+                int index = i;
+                var map = Arenas.Maps[i];
+                var row = Card(menu, map.name, Color.white, mid, Vector2.zero,
+                    new Vector2(564, 78), 3, 4);
+                row.raycastTarget = true;
+                var button = row.gameObject.AddComponent<Button>();
+                button.targetGraphic = row;
+                var colors = button.colors;
+                colors.highlightedColor = new Color(0.96f, 0.92f, 1f);
+                colors.pressedColor = new Color(0.88f, 0.82f, 0.96f);
+                button.colors = colors;
+                button.onClick.AddListener(() => {
+                    Sfx.PlayUI(Cue.Click);
+                    if (customPage && loop.SavedMap(index) == null) EditMap(index);
+                    else PickArena(customPage ? Arenas.Maps.Length + index : index);
+                });
+                var badge = Card(row.transform, "Badge", map.color, mid, new Vector2(-230, 0),
+                    Vector2.one * 59, 3, 0, true);
+                var number = Text(badge.transform, (i + 1).ToString("00"), 27, mid, Vector2.zero, Palette.Ink);
+                var title = Text(row.transform, map.name, 38, mid, new Vector2(-179, 14), Palette.Ink, TextAlignmentOptions.Left);
+                var hint = Text(row.transform, map.hint, 22, mid, new Vector2(-179, -18), Palette.Ink, TextAlignmentOptions.Left);
+                hint.rectTransform.sizeDelta = new Vector2(448, 32);
+                hint.enableAutoSizing = true;
+                hint.fontSizeMin = 17;
+                hint.fontSizeMax = 22;
+                title.enableAutoSizing = true;
+                title.fontSizeMin = 22;
+                title.fontSizeMax = 38;
+                var edit = Button(row.transform, "EDIT", mid, new Vector2(207, 0), new Vector2(106, 51),
+                    () => EditMap(index));
+                edit.image.color = Palette.Shadow;
+                mapRows.Add((row, badge, number, title, hint, edit));
+            }
+
+            playButton = Button(menu, "PLAY", mid, new Vector2(-123, -336), new Vector2(316, 92), () => {
+                if (customPage && loop.ArenaIndex < Arenas.Maps.Length) { EditMap(0); return; }
+                CommitCap(scoreCap.text);
+                Sfx.PlayUI(Cue.Start);
+                loop.StartRun();
+            });
+            playButton.name = "StartButton";
+            LockerButton(titlePanel, mid, new Vector2(171, -336), new Vector2(220, 92), menu);
+
+            SettingsButton(titlePanel, titleLayout, mid, new Vector2(804, 439), new Vector2(220, 70));
+            arenaTitle = Text(titleLayout, "", 85, mid, new Vector2(342, 431), Palette.Sun);
+            Ink(arenaTitle, 0.30f);
+            arenaTitle.rectTransform.sizeDelta = new Vector2(654, 114);
+            arenaTitle.enableAutoSizing = true;
+            arenaTitle.fontSizeMin = 38;
+            arenaTitle.fontSizeMax = 85;
+            var tag = Card(titleLayout, "Rules", Palette.Paper, mid, new Vector2(342, 341),
+                new Vector2(746, 57), 3, 4);
+            ruleLabel = Text(tag.transform, "", 25, mid, Vector2.zero, Palette.Ink);
+            ruleLabel.rectTransform.sizeDelta = new Vector2(712, 48);
+            ruleLabel.enableAutoSizing = true;
+            ruleLabel.fontSizeMin = 19;
+            ruleLabel.fontSizeMax = 25;
+            BuildMatchOptions(mid);
+            var controls = Card(titleLayout, "Controls", Palette.Ink, mid, new Vector2(0, -465),
+                new Vector2(1530, 62), 0, 0);
+            Text(controls.transform, "WASD move  ·  SPACE jump (hold to hop)  ·  CLICK fire  ·  1-7 / WHEEL rockets  ·  ESC pause", 27,
+                mid, Vector2.zero, Palette.Paper);
+            FitTitle();
+        }
+
+        void FitTitle()
+        {
+            if (!titleLayout) return;
+            float scale = Mathf.Min(root.rect.width / 1920f, root.rect.height / 1080f);
+            titleLayout.localScale = Vector3.one * scale;
+        }
+
+        void BuildMatchOptions(Vector2 mid)
+        {
+            var bar = Card(titleLayout, "Match options", Palette.Paper, mid, new Vector2(337, -342),
+                new Vector2(1130, 127), 4, 7).transform;
+            var step = new Vector2(54, 54);
+            Text(bar, "FIGHTERS", 22, mid, new Vector2(-447, 38), Palette.Ink);
+            fighterNumber = Text(bar, "", 42, mid, new Vector2(-447, -13), Palette.Ink);
+            fewer = Button(bar, "-", mid, new Vector2(-517, -12), step,
+                () => ChangeMatch(-1, loop.TeamCount));
+            more = Button(bar, "+", mid, new Vector2(-377, -12), step,
+                () => ChangeMatch(1, loop.TeamCount));
+
+            Text(bar, "SCORE CAP", 22, mid, new Vector2(-202, 38), Palette.Ink);
+            lowerCap = Button(bar, "-", mid, new Vector2(-286, -12), step, () => ChangeCap(loop.ringOutGoal - 1));
+            raiseCap = Button(bar, "+", mid, new Vector2(-118, -12), step, () => ChangeCap(loop.ringOutGoal + 1));
+            lowerCap.name = "Lower score cap";
+            raiseCap.name = "Raise score cap";
+            lowerCap.image.color = raiseCap.image.color = Palette.Shadow;
+            var box = Card(bar, "Score cap", Palette.FloorLight, mid, new Vector2(-202, -12),
+                new Vector2(86, 55), 2, 0);
+            box.raycastTarget = true;
+            var viewport = Rect("Value", box.transform, Vector2.zero, Vector2.one, new Vector2(4, 0), new Vector2(-4, 0));
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var value = Text(viewport, "", 37, mid, Vector2.zero, Palette.Ink);
+            Stretch(value.rectTransform);
+            scoreCap = box.gameObject.AddComponent<TMP_InputField>();
+            scoreCap.targetGraphic = box;
+            scoreCap.textViewport = viewport;
+            scoreCap.textComponent = value;
+            scoreCap.lineType = TMP_InputField.LineType.SingleLine;
+            scoreCap.keyboardType = TouchScreenKeyboardType.NumberPad;
+            scoreCap.characterValidation = TMP_InputField.CharacterValidation.Digit;
+            scoreCap.characterLimit = 3;
+            scoreCap.onEndEdit.AddListener(CommitCap);
+
+            Text(bar, "MODE", 22, mid, new Vector2(237, 38), Palette.Ink);
+            for (int i = 0; i < modes.Length; i++)
+            {
+                int teams = i == 0 ? 0 : i + 1;
+                modes[i] = Button(bar, i == 0 ? "FFA" : teams + " TEAMS", mid,
+                    new Vector2(i == 0 ? -7 : -16 + i * 160, -12), new Vector2(i == 0 ? 106 : 140, 54),
+                    () => ChangeMatch(0, teams));
+            }
+        }
+
+        void CommitCap(string text) => ChangeCap(int.TryParse(text, out int value) ? value : loop.ringOutGoal);
+
+        void ChangeCap(int value)
+        {
+            if (!loop || loop.State != RunState.Ready) return;
+            loop.SetScoreCap(value);
+            RefreshRules();
+        }
+
+        void ChangeMatch(int delta, int teams)
+        {
+            loop.ConfigureMatch(loop.FighterCount + delta, teams);
+            RefreshRules();
+        }
+
+        void RefreshRules()
+        {
+            scoreCap.SetTextWithoutNotify(loop.ringOutGoal.ToString());
+            lowerCap.interactable = loop.ringOutGoal > GameLoop.MinScoreCap;
+            raiseCap.interactable = loop.ringOutGoal < GameLoop.MaxScoreCap;
+            fighterNumber.text = loop.FighterCount.ToString();
+            fewer.interactable = loop.FighterCount > loop.MinimumFighters;
+            more.interactable = loop.FighterCount < GameLoop.MaxFighters;
+            fewer.image.color = more.image.color = Palette.Shadow;
+            for (int i = 0; i < modes.Length; i++)
+                modes[i].image.color = loop.TeamCount == (i == 0 ? 0 : i + 1) ? Palette.Accent : Palette.Shadow;
+            if (customPage && loop.ArenaIndex < Arenas.Maps.Length)
+            {
+                ruleLabel.text = "Choose an empty slot to start building.";
+                return;
+            }
+            int duration = Mathf.CeilToInt(loop.matchSeconds);
+            string mode = "FREE FOR ALL";
+            if (loop.TeamCount > 0)
+            {
+                mode = "";
+                for (int i = 0; i < loop.TeamCount; i++)
+                    mode += (i == 0 ? "" : "v") + ((loop.FighterCount + loop.TeamCount - i - 1) / loop.TeamCount);
+            }
+            string penalty = loop.TeamCount > 0 ? "   ·   UNASSISTED FALL -1" : "";
+            ruleLabel.text = $"{mode}   ·   FIRST TO {loop.ringOutGoal}{penalty}   ·   {duration / 60}:{duration % 60:00}";
+        }
+
+        void EditMap(int slot)
+        {
+            // The grid is only needed when someone opens the builder.
+            editor ??= new MapEditor(this, root, titlePanel, loop, ShowPage);
+            editor.Open(slot);
+        }
+
+        void ShowPage(bool custom)
+        {
+            int count = Arenas.Maps.Length;
+            if (!custom) { PickArena(loop.ArenaIndex < count ? loop.ArenaIndex : 0); return; }
+            if (loop.ArenaIndex >= count) { PickArena(loop.ArenaIndex); return; }
+            for (int i = 0; i < UserMap.Slots; i++)
+                if (loop.SavedMap(i) != null) { PickArena(count + i); return; }
+            RefreshPicker(true);
+        }
+
+        void PickArena(int index)
+        {
+            loop.SelectArena(index);
+            RefreshPicker(loop.ArenaIndex >= Arenas.Maps.Length);
+        }
+
+        void RefreshPicker(bool custom)
+        {
+            customPage = custom;
+            int active = loop.ArenaIndex;
+            bool empty = custom && active < Arenas.Maps.Length;
+            customTab.image.color = custom ? Palette.Accent : Palette.Shadow;
+            arenasTab.image.color = !custom ? Palette.Accent : Palette.Shadow;
+            playButton.GetComponentInChildren<TextMeshProUGUI>(true).text = empty ? "BUILD" : "PLAY";
+            for (int i = 0; i < mapRows.Count; i++)
+            {
+                var row = mapRows[i];
+                bool visible = !custom || i < UserMap.Slots;
+                row.card.gameObject.SetActive(visible);
+                if (!visible) continue;
+                row.card.rectTransform.anchoredPosition = new Vector2(0, custom ? 135 - i * 111 : 145 - i * 93);
+                row.card.rectTransform.sizeDelta = new Vector2(564, custom ? 92 : 78);
+                var map = Arenas.Maps[i];
+                var saved = custom ? loop.SavedMap(i) : null;
+                bool selected = custom ? active == i + Arenas.Maps.Length : active == i;
+                var tint = saved != null ? saved.Floor : map.color;
+                row.card.color = selected ? tint : Color.white;
+                row.badge.color = selected ? Palette.Ink : tint;
+                row.number.color = selected ? Palette.Paper : Palette.Ink;
+                row.number.text = custom && saved == null ? "+" : (i + 1).ToString("00");
+                row.name.text = !custom ? map.name : saved != null ? saved.name : "Create map";
+                row.name.rectTransform.sizeDelta = new Vector2(saved != null ? 315 : 442, 45);
+                row.hint.rectTransform.sizeDelta = new Vector2(saved != null ? 315 : 448, 32);
+                row.hint.text = !custom ? map.hint : saved == null ? "Empty slot " + (i + 1) :
+                    $"{saved.Side}x{saved.Side}  /  {saved.Theme}  /  {saved.Spawns} spawns";
+                row.edit.gameObject.SetActive(saved != null);
+            }
+            pausedArena.text = loop.ArenaName.ToUpperInvariant();
+            arenaTitle.text = empty ? "MAP BUILDER" : pausedArena.text;
+            RefreshRules();
+        }
 
         void Build()
         {
@@ -192,31 +462,16 @@ namespace BlastBros
             var pauseBtn = Button(hudGroup, "II", new Vector2(1f, 1f), new Vector2(-70, -62), new Vector2(84, 74), () => loop.SetPaused(true));
             pauseBtn.name = "PauseButton";
 
-            // Title: the live arena is the backdrop.
-            titlePanel = Panel("Title", 0.35f);
-            var name = Text(titlePanel.transform, "BLAST BROS", 190, new Vector2(0.5f, 0.6f), Vector2.zero, Palette.Sun);
-            name.enableAutoSizing = true;
-            name.fontSizeMin = 60;
-            name.fontSizeMax = 190;
-            Ink(name, 0.3f);
-            name.rectTransform.sizeDelta = new Vector2(1500, 260);
-            name.rectTransform.anchoredPosition = new Vector2(0, 42);
-            name.rectTransform.localRotation = Quaternion.Euler(0, 0, 4f);
-            var tag = Card(titlePanel.transform, "Tagline", Palette.Paper, new Vector2(0.5f, 0.47f), Vector2.zero, new Vector2(760, 70));
-            Ink(Text(tag.transform, "FIRST TO 10 RING-OUTS WINS", 34, new Vector2(0.5f, 0.5f), Vector2.zero, Palette.Ink), 0f);
-            Button(titlePanel.transform, "PLAY", new Vector2(0.5f, 0.27f), new Vector2(-177, 0), new Vector2(320, 100),
-                () => { Sfx.PlayUI(Sfx.Ding); loop.StartRun(); }).name = "StartButton";
-            LockerButton(titlePanel, new Vector2(0.5f, 0.27f), new Vector2(177, 0), new Vector2(320, 100));
-            var controls = Card(titlePanel.transform, "Controls", Palette.Ink, new Vector2(0.5f, 0.08f),
-                Vector2.zero, new Vector2(1350, 60), 0, 0);
-            Text(controls.transform, "WASD move  ·  SPACE jump (hold to hop)  ·  CLICK fire  ·  1-7 / WHEEL rockets  ·  ESC pause", 27,
-                new Vector2(0.5f, 0.5f), Vector2.zero, Palette.Paper);
+            BuildTitle();
 
             pausePanel = Panel("Pause", 0.7f);
+            pausedArena = Text(pausePanel.transform, "", 42, new Vector2(0.5f, 0.78f), Vector2.zero, Palette.Paper);
+            pauseRules = Text(pausePanel.transform, "", 24, new Vector2(.5f,.55f), Vector2.zero, Palette.Paper);
             Ink(Text(pausePanel.transform, "PAUSED", 120, new Vector2(0.5f, 0.65f), Vector2.zero, Palette.Sun), 0.28f);
             Button(pausePanel.transform, "RESUME", new Vector2(0.5f, 0.45f), Vector2.zero, new Vector2(380, 90), () => loop.SetPaused(false)).name = "ResumeButton";
             LockerButton(pausePanel, new Vector2(0.5f, 0.33f), Vector2.zero, new Vector2(380, 90));
-            Button(pausePanel.transform, "RESTART", new Vector2(0.5f, 0.21f), Vector2.zero, new Vector2(380, 90), () => loop.Restart()).name = "RestartButton";
+            SettingsButton(pausePanel, pausePanel.transform, new Vector2(.5f, .21f), Vector2.zero, new Vector2(380, 90));
+            Button(pausePanel.transform, "QUIT TO MENU", new Vector2(0.5f, 0.09f), Vector2.zero, new Vector2(380, 90), () => loop.Restart()).name = "RestartButton";
 
             endPanel = Panel("End", 0.7f);
             endBanner = Text(endPanel.transform, "", 150, new Vector2(0.5f, 0.64f), Vector2.zero, Palette.Sun);
@@ -226,7 +481,10 @@ namespace BlastBros
             Ink(endStats, 0f);
             endStats.lineSpacing = 10f;
             endStats.rectTransform.sizeDelta = new Vector2(1060, 120);
-            Button(endPanel.transform, "PLAY AGAIN", new Vector2(0.5f, 0.28f), new Vector2(-195, 0), new Vector2(370, 96), () => loop.Restart()).name = "PlayAgainButton";
+            endStats.enableAutoSizing = true;
+            endStats.fontSizeMin = 25;
+            endStats.fontSizeMax = 34;
+            Button(endPanel.transform, "PICK ARENA", new Vector2(0.5f, 0.28f), new Vector2(-195, 0), new Vector2(370, 96), () => loop.Restart()).name = "PlayAgainButton";
             LockerButton(endPanel, new Vector2(0.5f, 0.28f), new Vector2(195, 0), new Vector2(340, 96));
 
             fade = new GameObject("Fade", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
@@ -255,8 +513,9 @@ namespace BlastBros
         {
             var top = new Vector2(0.5f, 1f);
             timerBadge = Card(hudGroup, "TimerBadge", Palette.Sun, top, new Vector2(0, -92), new Vector2(150, 150), 5f, 7f, true);
-            timer = Text(timerBadge.transform, "3:00", 58, new Vector2(0.5f, 0.5f), new Vector2(0, -2), Palette.Ink);
+            timer = Text(timerBadge.transform, "3:00", 58, new Vector2(0.5f, 0.5f), new Vector2(0, 10), Palette.Ink);
             Ink(timer, 0f);
+            capLabel = Text(timerBadge.transform, "", 19, Vector2.one * .5f, new Vector2(0, -33), Palette.Ink);
 
             var mine = Card(hudGroup, "ScoreCard", Palette.Paper, top, new Vector2(-250, -88), new Vector2(290, 124));
             myLabel = CardLabel(mine.transform, "YEETS");
@@ -264,9 +523,16 @@ namespace BlastBros
             myPipRow = PipRow(mine.transform);
 
             var lead = Card(hudGroup, "LeaderCard", Color.white, top, new Vector2(250, -88), new Vector2(290, 124));
-            leadLabel = CardLabel(lead.transform, "FIRST TO 10");
+            leadLabel = CardLabel(lead.transform, "LEADER");
             leadScore = CardNumber(lead.transform);
             leadPipRow = PipRow(lead.transform);
+            for (int i = 0; i < teamPoints.Length; i++)
+            {
+                var card = Card(hudGroup, "Team score", Color.Lerp(GameLoop.TeamColor(i), Palette.Paper, .35f),
+                    top, Vector2.zero, new Vector2(157, 44), 3, 3);
+                teamPoints[i] = Text(card.transform, "", 24, Vector2.one * .5f, Vector2.zero, Palette.Ink);
+                card.gameObject.SetActive(false);
+            }
         }
 
         TextMeshProUGUI CardLabel(Transform card, string s)
@@ -363,7 +629,12 @@ namespace BlastBros
                 cd.fillOrigin = (int)Image.OriginVertical.Bottom;
                 cd.fillAmount = 0f;
                 cd.raycastTarget = false;
-                Card(slot.transform, "Icon", def.color, new Vector2(0.5f, 0.5f), new Vector2(4, -4), new Vector2(46, 46), 3.5f, 0f, true);
+                var icon = Card(slot.transform, "Icon", def.color, new Vector2(0.5f, 0.5f), new Vector2(4, -4), new Vector2(46, 46), 3.5f, 0f, true);
+                if (i == Rockets.Clingy)
+                {
+                    purpleIcon = icon;
+                    charge = Text(icon.transform, "", 24, Vector2.one * .5f, Vector2.zero, Palette.Paper);
+                }
                 var num = Text(slot.transform, (i + 1).ToString(), 22, new Vector2(0f, 1f), new Vector2(18, -18), Palette.Ink);
                 Ink(num, 0f);
                 num.rectTransform.sizeDelta = new Vector2(30, 28);
@@ -371,6 +642,8 @@ namespace BlastBros
             }
             rocketName = Text(hudGroup, "", 42, new Vector2(0.5f, 0f), new Vector2(0, 162), Palette.Sun);
             Ink(rocketName, 0.3f);
+            buffs = Text(hudGroup, "", 30, new Vector2(.5f,0), new Vector2(0,219), Palette.Paper);
+            Ink(buffs,.25f);
         }
 
         internal static RectTransform Rect(string name, Transform parent, Vector2 aMin, Vector2 aMax, Vector2 oMin, Vector2 oMax)
@@ -444,7 +717,8 @@ namespace BlastBros
             return rt.gameObject;
         }
 
-        Button Button(Transform parent, string label, Vector2 anchor, Vector2 pos, Vector2 size, UnityEngine.Events.UnityAction onClick)
+        internal Button Button(Transform parent, string label, Vector2 anchor, Vector2 pos, Vector2 size,
+            UnityEngine.Events.UnityAction onClick, bool clickSound = true)
         {
             var img = Card(parent, "Button", Palette.Accent, anchor, pos, size, 4f, 7f);
             img.raycastTarget = true;
@@ -454,28 +728,43 @@ namespace BlastBros
             colors.highlightedColor = new Color(1.15f, 1.15f, 1.15f);
             colors.pressedColor = new Color(0.8f, 0.8f, 0.8f);
             b.colors = colors;
-            b.onClick.AddListener(() => Sfx.PlayUI(Sfx.Click));
+            if (clickSound) b.onClick.AddListener(() => Sfx.PlayUI(Cue.Click));
             b.onClick.AddListener(onClick);
             var t = Text(img.transform, label, size.y * 0.5f, new Vector2(0.5f, 0.5f), Vector2.zero, Palette.Paper);
             t.rectTransform.sizeDelta = size;
             return b;
         }
 
-        void LockerButton(GameObject menu, Vector2 anchor, Vector2 pos, Vector2 size)
+        void LockerButton(GameObject menu, Vector2 anchor, Vector2 pos, Vector2 size, Transform parent = null)
         {
-            var button = Button(menu.transform, "LOCKER", anchor, pos, size, () => locker.Open(menu));
+            var button = Button(parent ? parent : menu.transform, "LOCKER", anchor, pos, size, () => locker.Open(menu));
             button.name = "LockerButton";
             button.image.color = Palette.PlatformSide;
         }
 
+        void SettingsButton(GameObject menu, Transform parent, Vector2 anchor, Vector2 position, Vector2 size)
+        {
+            var button = Button(parent, "SETTINGS", anchor, position, size, () => {
+                settings ??= new SettingsPage(this, root);
+                settings.Open(menu);
+            });
+            button.name = "SettingsButton";
+            button.image.color = Palette.Shadow;
+        }
+
         void Cancel(InputAction.CallbackContext context)
         {
-            if (locker.IsOpen) locker.Close(false);
+            if (editor != null && editor.IsOpen) editor.Cancel();
+            else if (settings != null && settings.IsOpen) settings.Close();
+            else if (locker != null && locker.IsOpen) locker.Close(false);
             else if (loop.State == RunState.Running) loop.SetPaused(!loop.Paused);
         }
 
         void OnRectTransformDimensionsChange()
         {
+            FitTitle();
+            if (editor != null && editor.IsOpen) editor.Fit();
+            if (settings != null && settings.IsOpen) settings.Fit();
             if (locker != null && locker.IsOpen) locker.FitPanel();
         }
 
@@ -483,6 +772,7 @@ namespace BlastBros
 
         void OnState(RunState s)
         {
+            if (s != RunState.Running) yeetCam?.Clear();
             titlePanel.SetActive(s == RunState.Ready);
             hudGroup.gameObject.SetActive(s == RunState.Running);
             pausePanel.SetActive(false);
@@ -491,10 +781,19 @@ namespace BlastBros
 
             if (s == RunState.Running)
             {
+                BuildPips(myPipRow, myPips, Palette.Accent);
+                BuildPips(leadPipRow, leadPips, Palette.Sun);
+                capLabel.text = "GOAL " + loop.ringOutGoal;
                 Show("BLAST OFF!", Palette.Sun);
                 foreach (var f in feed) { f.text.text = ""; f.chip.SetActive(false); }
                 lastPct = -1;
-                nameTag.text = loop.player.displayName.ToUpper();
+                nameTag.text = loop.TeamCount == 0 ? loop.player.displayName.ToUpper() : "YOU  /  BLUE";
+                for (int i = 0; i < loop.TeamCount; i++)
+                {
+                    var card = (RectTransform)teamPoints[i].transform.parent;
+                    card.anchoredPosition = new Vector2((i - (loop.TeamCount - 1) * .5f) * 174, -206);
+                    card.gameObject.SetActive(true);
+                }
                 locker.RefreshPortrait();
             }
             if (s == RunState.Won || s == RunState.Lost)
@@ -507,13 +806,25 @@ namespace BlastBros
                 var lead = loop.Leader();
                 endStats.text = $"YOUR RING-OUTS: {p.Score}     TIMES YOU FELL: {p.Falls}\n" +
                                 (won ? "TOP BRO ON THE ISLAND" : $"{lead.displayName.ToUpper()} TOOK THE CROWN WITH {lead.Score}");
+                if (loop.TeamCount > 0)
+                {
+                    string totals = "";
+                    for (int i = 0; i < loop.TeamCount; i++)
+                        totals += (i == 0 ? "" : "     ") + GameLoop.TeamNames[i] + " " + loop.TeamScore(i);
+                    endStats.text = totals + $"\nYOUR SCORE  {p.Score}     YEETS  {p.Yeets}     FALLS  {p.Falls}     PENALTIES  {p.FallPenalties}";
+                }
                 StartCoroutine(Pop(endBanner.rectTransform, 0.35f));
-                Sfx.PlayUI(won ? Sfx.Victory : Sfx.Defeat, 0.8f);
+                Sfx.PlayUI(won ? Cue.Victory : Cue.Defeat, 0.8f);
             }
         }
 
+        TextMeshProUGUI pauseRules;
+
         void OnPause(bool paused)
         {
+            if (paused) pauseRules.text = $"{loop.FighterCount} FIGHTERS   ·   FIRST TO {loop.ringOutGoal}   ·   SELF DAMAGE ON" +
+                (loop.TeamCount > 0 ? "   ·   FRIENDLY FIRE ON   ·   UNASSISTED FALL -1" : "");
+            yeetCam?.Tick(paused);
             pausePanel.SetActive(paused);
             hudGroup.gameObject.SetActive(!paused);
         }
@@ -521,16 +832,28 @@ namespace BlastBros
         void OnRingOut(Bro victim, Bro credit)
         {
             if (loop.State != RunState.Running) return;
-            string line = credit != null ? $"{credit.displayName} YEETED {victim.displayName}" : $"{victim.displayName} FELL OFF";
+            bool penalty = !credit && loop.TeamCount > 0;
+            string line = credit ? $"{credit.displayName} YEETED {victim.displayName}" :
+                $"{victim.displayName} FELL OFF" + (penalty ? "  -1" : "");
             for (int i = feed.Count - 1; i > 0; i--) feed[i].text.text = feed[i - 1].text.text;
             feed[0].text.text = line.ToUpper();
             foreach (var f in feed) f.chip.SetActive(f.text.text.Length > 0);
             if (credit == loop.player)
             {
                 Show("RING OUT! +1", Palette.Sun);
-                if (credit.Score < loop.ringOutGoal) Sfx.PlayUI(Sfx.Ding, 0.5f);
+                if (loop.ScoreFor(credit) < loop.ringOutGoal) Sfx.PlayUI(Cue.Ding, 0.5f);
             }
-            else if (victim == loop.player) Show("YOU GOT YEETED!", Palette.Accent);
+            else if (victim == loop.player)
+            {
+                // A client sees only its own defeated character, never the
+                // reactions of other players, teammates, or bots it rings out.
+                if (credit && victim.model)
+                {
+                    yeetCam ??= new YeetCam(this, root);
+                    yeetCam.Play(victim, credit);
+                }
+                else Show(penalty ? "FALL! -1" : "YOU FELL OFF!", Palette.Accent);
+            }
         }
 
         public void Show(string text, Color color)
@@ -542,7 +865,7 @@ namespace BlastBros
 
         public void Word(Vector3 world, string text, Color color)
         {
-            if (locker != null && locker.IsOpen) return;
+            if (!loop || loop.State != RunState.Running || (locker != null && locker.IsOpen)) return;
             var t = wordPool.Count > 0 ? wordPool.Pop() : Text(root, "", 60, new Vector2(0.5f, 0.5f), Vector2.zero, color);
             t.gameObject.SetActive(true);
             t.text = text;
@@ -578,6 +901,7 @@ namespace BlastBros
         {
             if (loop == null) return;
 
+            if (editor != null && editor.IsOpen) editor.UpdateView();
             if (hudGroup.gameObject.activeSelf) UpdateHud();
 
             messageAge += Time.unscaledDeltaTime;
@@ -616,13 +940,17 @@ namespace BlastBros
             }
         }
 
+        void LateUpdate()
+        {
+            if (loop) yeetCam?.Tick(loop.Paused);
+        }
+
         static Color PctColor(int pc) =>
             pc < 30 ? Palette.Paper : pc < 80 ? Palette.Sun : pc < 130 ? Palette.Outfit[5] : Palette.Accent;
 
         void UpdateHud()
         {
             var p = loop.player;
-            int goal = loop.ringOutGoal;
 
             // Timer badge: turns hot pink for the last ten seconds.
             int secs = Mathf.CeilToInt(loop.TimeLeft);
@@ -631,24 +959,33 @@ namespace BlastBros
             timerBadge.color = low ? Palette.Accent : Palette.Sun;
             timer.color = low ? Palette.Paper : Palette.Ink;
             timerBadge.rectTransform.localScale = Vector3.one * (low ? 1f + 0.08f * Mathf.Max(0f, 1f - (Mathf.Ceil(loop.TimeLeft) - loop.TimeLeft) * 3f) : 1f);
-            if (low && secs != lastShownSecond && secs > 0) { lastShownSecond = secs; Sfx.PlayUI(Sfx.Tick, 0.5f); }
+            if (low && secs != lastShownSecond && secs > 0) { lastShownSecond = secs; Sfx.PlayUI(Cue.Tick, 0.5f); }
 
             // Score card and leader card.
             myScore.text = p.Score.ToString();
-            myLabel.text = $"YEETS · {p.Falls} {(p.Falls == 1 ? "FALL" : "FALLS")}";
-            SetPips(myPipRow, myPips, p.Score);
+            string stat = loop.TeamCount == 0 ? "YEETS" : "YOUR SCORE";
+            myLabel.text = $"{stat} · {p.Falls} {(p.Falls == 1 ? "FALL" : "FALLS")}";
+            SetPips(myPips, p.Score);
             var lead = loop.Leader();
-            if (lead == null || lead.Score == 0)
+            if (loop.TeamCount > 0)
             {
-                leadLabel.text = $"FIRST TO {goal}";
+                for (int i = 0; i < loop.TeamCount; i++)
+                    teamPoints[i].text = GameLoop.TeamNames[i] + "  " + loop.TeamScore(i);
+                leadLabel.text = "BLUE TEAM";
+                leadScore.text = loop.TeamScore(0).ToString();
+                SetPips(leadPips, loop.TeamScore(0));
+            }
+            else if (lead == null || lead.Score == 0)
+            {
+                leadLabel.text = "LEADER";
                 leadScore.text = "-";
-                SetPips(leadPipRow, leadPips, 0);
+                SetPips(leadPips, 0);
             }
             else
             {
                 leadLabel.text = "LEADER · " + (lead == p ? "YOU" : lead.displayName.ToUpper());
                 leadScore.text = lead.Score.ToString();
-                SetPips(leadPipRow, leadPips, lead.Score);
+                SetPips(leadPips, lead.Score);
             }
 
             // Player card: damage %, knockback multiplier, a shake on every hit.
@@ -669,12 +1006,23 @@ namespace BlastBros
 
             // Rocket bar: selected slot pops up in sun yellow; its cooldown drains from the top.
             var def = Rockets.All[p.RocketIndex % Rockets.All.Length];
-            float ready = Mathf.Clamp01(1f - (p.NextFireTime - Time.time) / def.cooldown);
+            float ready = Mathf.Clamp01(1f - (p.NextFireTime - Time.time) / Mathf.Max(.01f, p.LastCooldown));
+            charge.text = p.HasClingy ? "1" : "0";
+            purpleIcon.color = p.HasClingy ? Rockets.All[Rockets.Clingy].color : Palette.Shadow;
+            int speed = Mathf.Max(0, Mathf.CeilToInt(p.SpeedUntil - Time.time));
+            int shield = Mathf.Max(0, Mathf.CeilToInt(p.ShieldUntil - Time.time));
+            if (speed != speedSeconds || shield != shieldSeconds)
+            {
+                speedSeconds = speed;
+                shieldSeconds = shield;
+                buffs.text = (speed > 0 ? $"SPEED  {speed}s" : "") +
+                    (speed > 0 && shield > 0 ? "     /     " : "") + (shield > 0 ? $"SHIELD  {shield}s" : "");
+            }
             for (int i = 0; i < slots.Count; i++)
             {
                 bool on = i == p.RocketIndex;
                 var (rt, fill, cd) = slots[i];
-                fill.color = on ? Palette.Sun : Palette.Paper;
+                fill.color = on ? Palette.Sun : i == Rockets.Clingy ? (p.HasClingy ? Palette.PlatformDark : new Color32(162,157,179,255)) : Palette.Paper;
                 float s = Mathf.Lerp(rt.localScale.x, on ? 1.16f : 1f, Time.unscaledDeltaTime * 18f);
                 rt.localScale = Vector3.one * s;
                 cd.fillAmount = on ? 1f - ready : 0f;

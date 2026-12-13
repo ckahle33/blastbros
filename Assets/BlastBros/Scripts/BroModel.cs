@@ -40,7 +40,8 @@ namespace BlastBros
 
         Bro bro;
         Transform body, armL, armR, legL, legR, eyes, propeller;
-        Transform pupilL, pupilR;
+        Transform pupilL, pupilR, hat;
+        GameObject smile;
         float squash, squashVel, walkPhase, tumble, blinkT = 2f;
         Vector3 lastVel;
 
@@ -70,6 +71,7 @@ namespace BlastBros
                 Destroy(body.gameObject);
             }
             propeller = pupilL = pupilR = null;
+            smile = null;
 
             Color main = Palette.Outfit[outfit.body % Palette.Outfit.Length];
             Color accent = Palette.Outfit[outfit.accent % Palette.Outfit.Length];
@@ -144,7 +146,7 @@ namespace BlastBros
             }
             // Smile.
             if (outfit.face != 4)
-                MeshUtil.Part(PrimitiveType.Capsule, eyes, Palette.Ink, new Vector3(0, -0.14f, 0.04f), new Vector3(0.05f, 0.07f, 0.03f), new Vector3(0, 0, 90), 0);
+                smile = MeshUtil.Part(PrimitiveType.Capsule, eyes, Palette.Ink, new Vector3(0, -0.14f, 0.04f), new Vector3(0.05f, 0.07f, 0.03f), new Vector3(0, 0, 90), 0);
         }
 
         void BuildGlasses()
@@ -180,7 +182,7 @@ namespace BlastBros
 
         void BuildHat(Color accent, Color main)
         {
-            var hat = new GameObject("Hat").transform;
+            hat = new GameObject("Hat").transform;
             hat.SetParent(body, false);
             hat.localPosition = new Vector3(0, 0.92f, 0);
             const float o = 0.004f;
@@ -294,6 +296,36 @@ namespace BlastBros
                     MeshUtil.Part(PrimitiveType.Cube, body, accent, new Vector3(-0.21f, 0.21f, 0.42f), new Vector3(0.17f, 0.4f, 0.08f), new Vector3(0, 0, -16), o);
                     break;
             }
+        }
+
+        // The portrait is a separate actor. The real bro may already be
+        // invisible or have respawned while the reaction plays.
+        internal Transform BuildPortrait(Outfit look)
+        {
+            enabled = false;
+            outfit = look;
+            Build();
+            if (smile) smile.SetActive(false);
+            eyes.gameObject.SetActive(look.face >= 2);
+            return body;
+        }
+
+        internal void PosePortrait(float t, float direction)
+        {
+            float pop = Ease.OutBack(t / .25f);
+            float wave = Mathf.Sin(t * 25);
+            float stretch = .12f * Mathf.Sin(t * 22 - 1) * Mathf.Exp(-t * 5);
+            body.localScale = new Vector3(1 - stretch * .6f, 1 + stretch, 1);
+            body.localRotation = Quaternion.Euler(-7 + 6 * pop, direction * (24 - 29 * pop),
+                direction * (6 * wave + 8 * pop - 4));
+            armL.localRotation = Quaternion.Euler(0, 0, -95 - 43 * pop + wave * 28);
+            armR.localRotation = Quaternion.Euler(0, 0, 95 + 43 * pop + wave * 28);
+            hat.localPosition = new Vector3(.04f * direction * wave, .92f + .18f * pop, 0);
+            hat.localRotation = Quaternion.Euler(0, 0, direction * pop * 18);
+            if (propeller) propeller.localRotation = Quaternion.Euler(0, t * 1200, 0);
+            // Frames spring up like a visor, revealing the reaction underneath.
+            eyes.localPosition = new Vector3(0, .66f + .32f * pop, .62f - .24f * pop);
+            eyes.localRotation = Quaternion.Euler(-26 * pop, 0, -direction * 9 * pop);
         }
 
         void Update()

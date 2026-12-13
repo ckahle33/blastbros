@@ -14,11 +14,20 @@ namespace BlastBros
         Bro target;
         float retargetT, strafeT, thinkT, jumpT;
         int strafeDir = 1;
-        Vector2 wish;
+        Vector3 wish;
+        Vector3 waypoint;
         Vector3 lastPos;
         float stuckT;
 
         void Awake() { bro = GetComponent<Bro>(); }
+
+        public void ResetDecisions()
+        {
+            target = null;
+            wish = Vector3.zero;
+            waypoint = lastPos = transform.position;
+            retargetT = strafeT = thinkT = jumpT = stuckT = 0;
+        }
 
         void Update()
         {
@@ -29,15 +38,14 @@ namespace BlastBros
 
             float dt = Time.deltaTime;
             retargetT -= dt;
-            if (target == null || !target.Alive || retargetT <= 0) PickTarget();
+            if (!target || !target.Alive || target.transform.position.y < -2f || retargetT <= 0) PickTarget();
 
             thinkT -= dt;
             if (thinkT <= 0)
             {
-                thinkT = Random.Range(0.15f, 0.3f);
-                Think();
+                thinkT = loop.Routes != null ? .115f : Random.Range(0.15f, 0.3f);
+                Think(loop.Routes);
             }
-            bro.moveInput = Vector2.Lerp(bro.moveInput, wish, dt * 8f);
 
             if (target != null)
             {
@@ -50,13 +58,26 @@ namespace BlastBros
                 bro.pitch = Mathf.MoveTowards(bro.pitch, wantPitch, turn);
 
                 bool facing = Mathf.Abs(Mathf.DeltaAngle(bro.yaw, wantYaw)) < 8f;
-                if (facing && to.magnitude < 45f && HasLineOfSight(aim))
+                if (facing && to.magnitude < 45f && to.magnitude > 4f && HasLineOfSight(aim))
                 {
                     var sloppy = aim + Random.insideUnitSphere * Mathf.Lerp(2.5f, 0.6f, skill);
                     if (Time.time >= bro.NextFireTime) bro.RocketIndex = ChooseRocket(to.magnitude);
-                    Launcher.TryFire(bro, sloppy);
+                    if ((sloppy - bro.Center).magnitude > Rockets.All[bro.RocketIndex].radius + .45f)
+                        Launcher.TryFire(bro, sloppy);
                 }
             }
+
+            // Preserve the chosen path across bridges even while turning to face a rival.
+            if (loop.Routes != null)
+            {
+                var steer = loop.Routes.Steer(bro, waypoint, out bool jump);
+                var input = Quaternion.Euler(0, -bro.yaw, 0) * steer;
+                bro.moveInput = new Vector2(input.x, input.z);
+                bro.jumpHeld = jump;
+                return;
+            }
+            Vector3 local = Quaternion.Euler(0, -bro.yaw, 0) * wish;
+            bro.moveInput = Vector2.Lerp(bro.moveInput, new Vector2(local.x, local.z), dt * 8f);
 
             // Hop now and then (and when stuck).
             jumpT -= dt;
@@ -71,14 +92,14 @@ namespace BlastBros
             float best = float.MaxValue;
             foreach (var b in Bro.All)
             {
-                if (b == bro || !b.Alive) continue;
+                if (b == bro || !b.Alive || bro.AlliedWith(b) || b.transform.position.y < -2f) continue;
                 // Prefer close bros and anyone with a high damage %.
                 float score = Vector3.Distance(b.transform.position, bro.transform.position) - b.Percent * 0.05f + Random.value * 8f;
                 if (score < best) { best = score; target = b; }
             }
         }
 
-        void Think()
+        void Think(GridRoutes routes)
         {
             Vector3 pos = bro.transform.position;
             Vector3 desired = Vector3.zero;
@@ -91,9 +112,18 @@ namespace BlastBros
                 Vector3 toN = d > 0.01f ? to / d : Vector3.forward;
                 if (d > preferredRange + 4f) desired += toN;
                 else if (d < preferredRange - 4f) desired -= toN;
-                strafeT -= 0.2f;
+                strafeT -= thinkT;
                 if (strafeT <= 0) { strafeT = Random.Range(1f, 2.5f); strafeDir = Random.value < 0.5f ? -1 : 1; }
                 desired += Vector3.Cross(Vector3.up, toN) * strafeDir * 0.8f;
+            }
+
+            if (routes != null)
+            {
+                bool duel = target && (target.Center - bro.Center).sqrMagnitude < 17 * 17 &&
+                    HasLineOfSight(target.Center);
+                waypoint = routes.Waypoint(pos, target ? target.transform.position : pos,
+                    duel ? desired : Vector3.zero);
+                return;
             }
 
             // Stay on the island: drift toward the middle when far out, and refuse steps into the void.
@@ -102,7 +132,15 @@ namespace BlastBros
             if (desired.sqrMagnitude > 0.001f)
             {
                 desired.Normalize();
-                if (!GroundAhead(pos, desired)) desired = home.normalized;
+                // On a pier or the outer loop, going toward the origin can cross a gap.
+                if (bro.Grounded && !GroundAhead(pos, desired))
+                {
+                    var along = Vector3.Cross(Vector3.up, desired) * strafeDir;
+                    if (GroundAhead(pos, along)) desired = along;
+                    else if (GroundAhead(pos, -along)) desired = -along;
+                    else if (GroundAhead(pos, -desired)) desired = -desired;
+                    else desired = Vector3.zero;
+                }
             }
 
             // Stuck against something: jump.
@@ -110,9 +148,7 @@ namespace BlastBros
             else stuckT = 0;
             lastPos = pos;
 
-            // Convert world direction into the bro's local move input.
-            Vector3 local = Quaternion.Euler(0, -bro.yaw, 0) * desired;
-            wish = new Vector2(local.x, local.z);
+            wish = desired;
         }
 
         bool GroundAhead(Vector3 pos, Vector3 dir)
@@ -135,10 +171,12 @@ namespace BlastBros
 
         int ChooseRocket(float dist)
         {
+            if (bro.HasClingy) return Rockets.Clingy;
             float r = Random.value;
-            if (dist < 9f && r < 0.25f) return 6;           // Mega Yeet up close
+            if (dist > 8f && dist < 13f && r < 0.25f) return 6;
             if (r < 0.45f) return 0;                        // Old Faithful
-            return Random.Range(1, Rockets.All.Length - 1); // something silly
+            int slot = Random.Range(1, Rockets.All.Length - 2);
+            return slot >= Rockets.Clingy ? slot + 1 : slot;
         }
 
         bool HasLineOfSight(Vector3 point)
@@ -147,7 +185,8 @@ namespace BlastBros
             Vector3 to = point - from;
             if (!Physics.Raycast(from, to.normalized, out var hit, to.magnitude, ~0, QueryTriggerInteraction.Ignore)) return true;
             var hitBro = hit.collider.GetComponent<Bro>();
-            return hitBro != null || hit.distance > to.magnitude - 1.5f;
+            if (hitBro) return !bro.AlliedWith(hitBro);
+            return hit.distance > to.magnitude - 1.5f;
         }
     }
 }

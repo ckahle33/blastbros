@@ -9,6 +9,12 @@ namespace BlastBros
         {
             if (!bro.Alive || Time.time < bro.NextFireTime) return false;
             var def = Rockets.All[bro.RocketIndex % Rockets.All.Length];
+            if (def == Rockets.All[Rockets.Clingy])
+            {
+                if (!bro.HasClingy) return false;
+                bro.SpendClingy();
+            }
+            bro.LastCooldown = def.cooldown;
             bro.NextFireTime = Time.time + def.cooldown;
 
             var rot = Quaternion.Euler(bro.pitch, bro.yaw, 0);
@@ -16,7 +22,7 @@ namespace BlastBros
             Vector3 dir = aimPoint - muzzle;
             if (dir.sqrMagnitude < 1f) dir = bro.AimDirection;
             Rocket.Fire(def, bro, muzzle, dir);
-            Sfx.Play(Sfx.Launch, muzzle, 0.6f, def.googly ? 0.6f : 1f);
+            Sfx.Launch(def, muzzle, bro.isPlayer);
             return true;
         }
 

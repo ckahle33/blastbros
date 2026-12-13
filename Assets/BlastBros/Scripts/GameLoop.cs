@@ -8,9 +8,9 @@ namespace BlastBros
     public enum RunState { Ready, Running, Won, Lost }
 
     // The one owner of run state. The HUD, effects and anything else hang off its events.
-    // Goal: be first to ring out 10 bros. Pressure: the bots want the same, and the clock runs out.
+    // The first fighter or team to reach the score cap wins.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-    public class GameLoop : MonoBehaviour
+    public partial class GameLoop : MonoBehaviour
     {
         public static GameLoop Instance { get; private set; }
 
@@ -21,13 +21,23 @@ namespace BlastBros
         }
 
         [Header("Rules")]
-        public int ringOutGoal = 10;
+        [Range(MinScoreCap, MaxScoreCap)] public int ringOutGoal = 10;
         public float matchSeconds = 180f;
 
         [Header("Scene")]
         public Bro player;
         public List<Bro> bots = new List<Bro>();
         public Transform[] spawnPoints;
+        public GameObject originalArena;
+        Arenas arenas;
+        internal GridRoutes Routes { get; private set; }
+        GridRoutes BuildRoutes() => ArenaIndex < Arenas.Maps.Length ? null :
+            new GridRoutes(arenas.Saved(ArenaIndex - Arenas.Maps.Length));
+        internal UserMap SavedMap(int slot) => arenas.Saved(slot);
+        internal string ArenaName => arenas.Name;
+        internal float PreviewScale => arenas?.PreviewScale ?? 1f;
+        public int ArenaIndex { get; private set; }
+        Transform[] activeSpawns;
         public CinemachineCamera titleCamera;
         public Shader toonShader, puffShader;
         public Shader gravityRingShader;
@@ -42,21 +52,37 @@ namespace BlastBros
         public event System.Action<bool> PauseChanged;
         public event System.Action<Bro, Bro> RingedOut; // victim, credited bro (may be null)
 
-        void Awake()
+        void BindScene()
         {
             Instance = this;
             Shaders.toon = toonShader;
             Shaders.puff = puffShader;
+        }
+
+        void Awake()
+        {
+            BindScene();
             if (gravityRingShader)
                 GravityRingMaterial = new Material(gravityRingShader) { name = "BB_GravityRing" };
             MaterialCache.Clear();
             MeshUtil.SmoothSceneToonMeshes(toonShader);
+            if (!originalArena) originalArena = GameObject.Find("Arena");
+            arenas = new Arenas(originalArena, spawnPoints);
+            ArenaIndex = arenas.Index;
+            activeSpawns = arenas.Spawns;
+            Routes = BuildRoutes();
+            PrepareRoster();
             Time.timeScale = 1f;
             TimeLeft = matchSeconds;
         }
 
+        // Unity restores scene fields after recompiling in Play Mode but skips Awake.
+        // Restore the material dependencies before any actors can emit effects.
+        void OnEnable() => BindScene();
+
         void OnDestroy()
         {
+            arenas?.Dispose();
             if (GravityRingMaterial) Destroy(GravityRingMaterial);
             if (Instance == this) Instance = null;
         }
@@ -71,15 +97,22 @@ namespace BlastBros
 
         void Update()
         {
+#if UNITY_EDITOR
+            // A reload loses the runtime menu callbacks. Rebuild the title only,
+            // leaving games already in progress on their existing geometry.
+            if (arenas == null && State == RunState.Ready)
+            {
+                enabled = false;
+                Restart();
+                return;
+            }
+#endif
             if (State != RunState.Running || Paused) return;
             TimeLeft -= Time.deltaTime;
             if (TimeLeft <= 0f)
             {
                 TimeLeft = 0f;
-                // Time's up: you win only if nobody has more ring-outs than you.
-                int best = 0;
-                foreach (var b in bots) best = Mathf.Max(best, b.Score);
-                if (player.Score > best) Win(); else Lose();
+                if (AheadAtTimeout()) Win(); else Lose();
             }
         }
 
@@ -89,11 +122,60 @@ namespace BlastBros
             foreach (var b in bots) if (b) yield return b;
         }
 
+        public void SelectArena(int index)
+        {
+            if (State != RunState.Ready || index == ArenaIndex) return;
+            arenas.Select(index);
+            if (ArenaIndex != arenas.Index) ApplyArena();
+        }
+
+        internal void SaveMap(int slot, UserMap map)
+        {
+            if (State != RunState.Ready) return;
+            arenas.Replace(slot, map);
+            ApplyArena();
+        }
+
+        void ApplyArena()
+        {
+            ArenaIndex = arenas.Index;
+            activeSpawns = arenas.Spawns;
+            Routes = BuildRoutes();
+            ResetArena();
+            foreach (var b in bots) if (b) b.ResetForRun();
+        }
+
+        // Title-screen bots brawl on the actual level. Remove their lingering effects
+        // immediately, including zones that would otherwise affect the next match.
+        void ResetArena()
+        {
+            ClearObjects<Rocket>();
+            ClearObjects<LowGravityZone>();
+            if (Fx.Instance) Fx.Instance.ClearPuffs();
+            foreach (var ball in BeachBall.All)
+                if (ball) ball.GetComponent<BeachBall>().ResetPosition();
+            Physics.SyncTransforms();
+        }
+
+        static void ClearObjects<T>() where T : MonoBehaviour
+        {
+            foreach (var item in Object.FindObjectsByType<T>(FindObjectsInactive.Exclude))
+            {
+                item.gameObject.SetActive(false);
+                Destroy(item.gameObject);
+            }
+        }
+
         public void StartRun()
         {
             if (State != RunState.Ready) return;
+            SaveRules();
+            arenas.Remember();
+            ResetArena();
             if (player) player.gameObject.SetActive(true);
+            AssembleRoster();
             foreach (var b in AllBros()) b.ResetForRun();
+            arenas.PlacePickups();
             TimeLeft = matchSeconds;
             SetTitleCamera(false);
             Set(RunState.Running);
@@ -131,26 +213,43 @@ namespace BlastBros
 
         public void ReportRingOut(Bro victim, Bro credit)
         {
-            if (credit != null && credit != victim) credit.Score++;
+            if (State != RunState.Running || Paused || !victim) return;
+            if (credit == victim || victim.AlliedWith(credit)) credit = null;
+            victim.Falls++;
+            if (credit)
+            {
+                credit.Score++;
+                if (TeamCount > 0) teamScores[credit.Team]++;
+            }
+            else if (TeamCount > 0)
+            {
+                // An uncredited fall costs one point even at zero. A credited
+                // yeet already awards its point to the opposing team.
+                victim.FallPenalties++;
+                victim.Score--;
+                teamScores[victim.Team]--;
+            }
             RingedOut?.Invoke(victim, credit);
-            if (State != RunState.Running) return;
-            if (player.Score >= ringOutGoal) Win();
-            else foreach (var b in bots) if (b.Score >= ringOutGoal) { Lose(); break; }
+            if (!credit || ScoreFor(credit) < ringOutGoal) return;
+            if (credit == player || player.AlliedWith(credit)) Win(); else Lose();
         }
 
         // Spawn at the point farthest from every other living bro.
         public Vector3 PickSpawn(Bro who)
         {
-            if (spawnPoints == null || spawnPoints.Length == 0) return Vector3.up;
-            Vector3 best = spawnPoints[0].position;
+            var points = activeSpawns ?? spawnPoints;
+            if (points == null || points.Length == 0) return Vector3.up;
+            Vector3 best = points[0].position;
             float bestScore = -1f;
-            foreach (var sp in spawnPoints)
+            for (int i = 0; i < points.Length + extraSpawns.Count; i++)
             {
+                var spot = i < points.Length ? points[i].position : extraSpawns[i - points.Length];
                 float nearest = 999f;
                 foreach (var b in Bro.All)
-                    if (b != who && b.Alive) nearest = Mathf.Min(nearest, Vector3.Distance(b.transform.position, sp.position));
-                float score = nearest + Random.value * 3f;
-                if (score > bestScore) { bestScore = score; best = sp.position; }
+                    if (b != who && b.Alive && b.Controller && b.Controller.enabled)
+                        nearest = Mathf.Min(nearest, Vector3.Distance(b.transform.position, spot));
+                float score = nearest + Random.value * Mathf.Min(.8f, nearest * .12f);
+                if (score > bestScore) { bestScore = score; best = spot; }
             }
             return best;
         }
