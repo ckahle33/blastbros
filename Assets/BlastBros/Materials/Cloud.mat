@@ -29,6 +29,6 @@ Material:
     m_Colors:
     - _BaseColor: {r: 1, g: 0.98039216, b: 0.9411765, a: 1}
     - _OutlineColor: {r: 0.101960786, g: 0.0627451, b: 0.1882353, a: 1}
-    - _RimColor: {r: 0.7762745, g: 0.91176474, b: 0.9617647, a: 1}
+    - _RimColor: {r: 0.73098039, g: 0.82117647, b: 0.96176471, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

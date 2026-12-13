@@ -9,6 +9,7 @@ namespace BlastBros
         public int accent;  // Palette.Outfit index
         public int hat;     // BroModel.Hats index
         public int face;    // BroModel.Faces index
+        public int extra;   // BroModel.Extras index
 
         public static Outfit Random()
         {
@@ -20,6 +21,7 @@ namespace BlastBros
                 accent = accent,
                 hat = UnityEngine.Random.Range(0, BroModel.Hats.Length),
                 face = UnityEngine.Random.Range(0, BroModel.Faces.Length),
+                extra = UnityEngine.Random.Range(0, BroModel.Extras.Length),
             };
         }
     }
@@ -29,8 +31,9 @@ namespace BlastBros
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public class BroModel : MonoBehaviour
     {
-        public static readonly string[] Hats = { "None", "Cap", "Top hat", "Crown", "Traffic cone", "Party hat", "Propeller", "Viking" };
-        public static readonly string[] Faces = { "Happy", "Googly", "Shades" };
+        public static readonly string[] Hats = { "None", "Cap", "Top hat", "Crown", "Traffic cone", "Party hat", "Propeller", "Viking", "Short stack", "Fried egg", "Chef" };
+        public static readonly string[] Faces = { "Happy", "Googly", "Shades", "3D specs", "Incognito", "Disco shades" };
+        public static readonly string[] Extras = { "None", "Bow tie", "Super cape", "Duck floatie", "Cozy scarf" };
 
         public Outfit outfit;
         public bool firstPerson;   // the player's own body: casts shadows but stays invisible
@@ -48,7 +51,7 @@ namespace BlastBros
 
         void Start()
         {
-            Build();
+            if (!body) Build();
             if (bro != null)
             {
                 bro.Jumped += () => Kick(0.22f);
@@ -61,7 +64,12 @@ namespace BlastBros
 
         public void Build()
         {
-            for (int i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
+            if (body)
+            {
+                body.gameObject.SetActive(false);
+                Destroy(body.gameObject);
+            }
+            propeller = pupilL = pupilR = null;
 
             Color main = Palette.Outfit[outfit.body % Palette.Outfit.Length];
             Color accent = Palette.Outfit[outfit.accent % Palette.Outfit.Length];
@@ -84,6 +92,7 @@ namespace BlastBros
 
             BuildFace();
             BuildHat(accent, main);
+            BuildExtra(accent);
 
             if (firstPerson)
             {
@@ -114,7 +123,7 @@ namespace BlastBros
         {
             eyes = new GameObject("Eyes").transform;
             eyes.SetParent(body, false);
-            eyes.localPosition = new Vector3(0, 0.66f, 0.33f);
+            eyes.localPosition = new Vector3(0, 0.66f, 0.39f);
             switch (outfit.face % Faces.Length)
             {
                 case 1: // googly
@@ -125,9 +134,8 @@ namespace BlastBros
                         if (s < 0) pupilL = pupil; else pupilR = pupil;
                     }
                     break;
-                case 2: // shades
-                    MeshUtil.Part(PrimitiveType.Cube, eyes, Palette.Ink, new Vector3(0, 0.01f, 0.02f), new Vector3(0.5f, 0.1f, 0.06f), default, 0);
-                    MeshUtil.Part(PrimitiveType.Cube, eyes, Palette.Accent, new Vector3(-0.12f, 0.03f, 0.055f), new Vector3(0.08f, 0.02f, 0.01f), default, 0);
+                case 2: case 3: case 4: case 5:
+                    BuildGlasses();
                     break;
                 default: // happy dots
                     for (int s = -1; s <= 1; s += 2)
@@ -135,7 +143,39 @@ namespace BlastBros
                     break;
             }
             // Smile.
-            MeshUtil.Part(PrimitiveType.Capsule, eyes, Palette.Ink, new Vector3(0, -0.14f, 0.01f), new Vector3(0.05f, 0.07f, 0.03f), new Vector3(0, 0, 90), 0);
+            if (outfit.face != 4)
+                MeshUtil.Part(PrimitiveType.Capsule, eyes, Palette.Ink, new Vector3(0, -0.14f, 0.04f), new Vector3(0.05f, 0.07f, 0.03f), new Vector3(0, 0, 90), 0);
+        }
+
+        void BuildGlasses()
+        {
+            bool cinema = outfit.face == 3, spy = outfit.face == 4, disco = outfit.face == 5;
+            Color frame = cinema ? Palette.Paper : disco ? Palette.Sun : Palette.Ink;
+            MeshUtil.Part(PrimitiveType.Cube, eyes, frame, Vector3.zero, new Vector3(0.68f, 0.05f, 0.05f), default, 0);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                var shape = cinema || disco ? PrimitiveType.Cube : PrimitiveType.Sphere;
+                var at = new Vector3(s * 0.16f, 0, 0.02f);
+                var scale = new Vector3(0.28f, spy ? 0.24f : 0.19f, 0.08f);
+                MeshUtil.Part(shape, eyes, frame, at, scale, default, 0.002f);
+                Color lens = cinema ? (s > 0 ? Palette.Accent : Palette.Outfit[1]) : spy ? Palette.Paper : Palette.Ink;
+                MeshUtil.Part(shape, eyes, lens, at + Vector3.forward * 0.036f, scale * 0.81f, default, 0);
+                if (spy)
+                {
+                    MeshUtil.Part(PrimitiveType.Sphere, eyes, Palette.Ink, at + Vector3.forward * 0.07f, Vector3.one * 0.08f, default, 0);
+                    MeshUtil.Part(PrimitiveType.Sphere, eyes, Palette.Ink, new Vector3(s * 0.104f, -0.145f, 0.083f),
+                        new Vector3(0.26f, 0.105f, 0.1f), new Vector3(0, 0, -s * 20), 0);
+                }
+                else if (disco)
+                {
+                    for (int i = -1; i <= 1; i++)
+                        MeshUtil.Part(PrimitiveType.Cube, eyes, i == 0 ? Palette.Pad : Palette.Accent,
+                            at + new Vector3(0, i * 0.044f, 0.076f), new Vector3(0.225f, 0.021f, 0.01f), default, 0);
+                }
+                else MeshUtil.Part(PrimitiveType.Cube, eyes, Palette.Paper, at + new Vector3(0.04f, 0.015f, 0.076f),
+                    new Vector3(0.029f, 0.093f, 0.01f), new Vector3(0, 0, -28), 0);
+            }
+            if (spy) MeshUtil.Part(PrimitiveType.Sphere, eyes, Palette.Outfit[5], new Vector3(0, -0.06f, 0.14f), Vector3.one * 0.16f, default, 0.002f);
         }
 
         void BuildHat(Color accent, Color main)
@@ -198,13 +238,68 @@ namespace BlastBros
                         horn.transform.localEulerAngles = new Vector3(0, 0, -38f * s);
                     }
                     break;
+                case 8: // Pancakes, syrup and butter.
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var at = new Vector3((i % 2) * 0.04f, 0.03f + i * 0.102f, 0);
+                        MeshUtil.Part(PrimitiveType.Cylinder, hat, Palette.Crate, at, new Vector3(0.67f, 0.047f, 0.67f), default, 0.002f);
+                        MeshUtil.Part(PrimitiveType.Cylinder, hat, Palette.Clay, at + Vector3.up * 0.05f, new Vector3(0.6f, 0.008f, 0.6f), default, 0);
+                    }
+                    MeshUtil.Part(PrimitiveType.Cube, hat, Palette.Sun, new Vector3(0, 0.33f, 0), new Vector3(0.2f, 0.08f, 0.18f), new Vector3(0, 30, 0), o);
+                    break;
+                case 9:
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float a = i * 2f * Mathf.PI / 5f;
+                        MeshUtil.Part(PrimitiveType.Sphere, hat, Palette.Paper, new Vector3(Mathf.Cos(a) * 0.2f, 0, Mathf.Sin(a) * 0.2f),
+                            new Vector3(0.51f, 0.12f, 0.45f), default, 0.002f);
+                    }
+                    MeshUtil.Part(PrimitiveType.Sphere, hat, Palette.Sun, new Vector3(0, 0.065f, 0), new Vector3(0.38f, 0.25f, 0.38f), default, o);
+                    break;
+                case 10:
+                    MeshUtil.Part(PrimitiveType.Cylinder, hat, Palette.Paper, new Vector3(0, 0.13f, 0), new Vector3(0.54f, 0.16f, 0.54f), default, o);
+                    for (int s = -1; s <= 1; s++)
+                        MeshUtil.Part(PrimitiveType.Sphere, hat, Palette.Paper, new Vector3(s * 0.21f, s == 0 ? 0.38f : 0.3f, 0),
+                            new Vector3(0.4f, 0.4f, 0.54f), default, 0.002f);
+                    break;
+            }
+        }
+
+        void BuildExtra(Color accent)
+        {
+            const float o = 0.003f;
+            switch (outfit.extra)
+            {
+                case 1:
+                    for (int s = -1; s <= 1; s += 2)
+                        MeshUtil.Part(PrimitiveType.Sphere, body, accent, new Vector3(0.12f * s, 0.39f, 0.42f),
+                            new Vector3(0.25f, 0.15f, 0.12f), new Vector3(0, 0, s * 22), o);
+                    MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Sun, new Vector3(0, 0.39f, 0.48f), Vector3.one * 0.14f, default, o);
+                    break;
+                case 2:
+                    for (int s = -1; s <= 1; s++)
+                        MeshUtil.Part(PrimitiveType.Cube, body, accent, new Vector3(0.29f * s, 0.18f, -0.49f),
+                            new Vector3(0.36f, 0.89f, 0.05f), new Vector3(23, s * 8, s * 14), 0.002f);
+                    MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Sun, new Vector3(0, 0.39f, 0.43f), Vector3.one * 0.17f, default, o);
+                    break;
+                case 3:
+                    MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Sun, new Vector3(0, 0.09f, 0), new Vector3(1.17f, 0.26f, 1.14f), default, o);
+                    MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Sun, new Vector3(0, 0.24f, 0.52f), Vector3.one * 0.32f, default, o);
+                    MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Outfit[5], new Vector3(0, 0.21f, 0.68f), new Vector3(0.21f, 0.08f, 0.16f), default, o);
+                    for (int s = -1; s <= 1; s += 2)
+                        MeshUtil.Part(PrimitiveType.Sphere, body, Palette.Ink, new Vector3(s * 0.064f, 0.28f, 0.66f), Vector3.one * 0.046f, default, 0);
+                    break;
+                case 4:
+                    MeshUtil.Part(PrimitiveType.Cylinder, body, accent, new Vector3(0, 0.37f, 0), new Vector3(0.91f, 0.068f, 0.9f), default, o);
+                    MeshUtil.Part(PrimitiveType.Cube, body, accent, new Vector3(-0.21f, 0.21f, 0.42f), new Vector3(0.17f, 0.4f, 0.08f), new Vector3(0, 0, -16), o);
+                    break;
             }
         }
 
         void Update()
         {
             if (body == null) return;
-            float dt = Time.deltaTime;
+            float dt = bro ? Time.deltaTime : Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             Vector3 vel = bro ? bro.velocity : Vector3.zero;
             Vector3 localVel = transform.InverseTransformDirection(vel);
             float speedN = Mathf.Clamp01(new Vector2(vel.x, vel.z).magnitude / 9.5f);
@@ -220,7 +315,7 @@ namespace BlastBros
 
             walkPhase += dt * (grounded ? speedN * 2.6f : 0.6f) * Mathf.PI * 2f;
             float bob = grounded ? Mathf.Abs(Mathf.Sin(walkPhase)) * 0.06f * speedN : 0f;
-            float breathe = Mathf.Sin(Time.time * 2.2f) * 0.012f;
+            float breathe = Mathf.Sin((bro ? Time.time : Time.unscaledTime) * 2.2f) * 0.012f;
 
             body.localPosition = new Vector3(0, 0.3f + bob + breathe, 0);
             body.localScale = new Vector3(sxz, sy, sxz);
@@ -251,7 +346,7 @@ namespace BlastBros
             blinkT -= dt;
             float blink = blinkT < 0.1f ? 0.15f : 1f;
             if (blinkT < 0) blinkT = Random.Range(1.5f, 4f);
-            if (eyes) eyes.localScale = new Vector3(1, stunned ? 0.4f : blink, 1);
+            if (eyes && outfit.face < 2) eyes.localScale = new Vector3(1, stunned ? 0.4f : blink, 1);
 
             if (pupilL)
             {

@@ -102,6 +102,7 @@ namespace BlastBros
                 // Jump before friction: holding jump bunny-hops without losing speed.
                 velocity.y = jumpSpeed;
                 Grounded = false;
+                if (isPlayer) Sfx.Play(Sfx.Jump, transform.position, 0.5f);
                 Jumped?.Invoke();
             }
 
@@ -127,7 +128,12 @@ namespace BlastBros
             if (groundedNow && !wasGrounded)
             {
                 if (Stun > 0 && velocity.y < -5f) { velocity.y = -velocity.y * 0.4f; groundedNow = false; }
-                else Landed?.Invoke();
+                else
+                {
+                    if (isPlayer && velocity.y < -5f)
+                        Sfx.Play(Sfx.Land, transform.position, Mathf.InverseLerp(4f, 20f, -velocity.y) * 0.7f);
+                    Landed?.Invoke();
+                }
             }
             Grounded = groundedNow;
             wasGrounded = groundedNow;
@@ -202,7 +208,8 @@ namespace BlastBros
             if (model) model.gameObject.SetActive(false);
             cc.enabled = false;
             respawnAt = Time.time + 1.6f;
-            Sfx.Play(Sfx.Whistle, transform.position, 1f);
+            if (isPlayer) Sfx.PlayUI(Sfx.Whistle, 0.7f);
+            else Sfx.Play(Sfx.Whistle, transform.position, 0.8f);
             GameLoop.Instance?.ReportRingOut(this, killer);
         }
 

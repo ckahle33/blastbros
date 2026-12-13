@@ -28,14 +28,15 @@ namespace BlastBros
             r.owner = owner;
             r.velocity = dir.normalized * def.speed;
             r.bouncesLeft = def.bounces;
-            r.BuildVisual();
+            r.visual = BuildVisual(go.transform, def);
             return r;
         }
 
-        void BuildVisual()
+        // The locker uses the same artwork without a live Rocket component.
+        internal static Transform BuildVisual(Transform parent, RocketDef def)
         {
-            visual = new GameObject("Visual").transform;
-            visual.SetParent(transform, false);
+            var visual = new GameObject("Visual").transform;
+            visual.SetParent(parent, false);
             visual.localScale = Vector3.one * def.scale;
             float o = 0.006f;
             MeshUtil.Part(PrimitiveType.Capsule, visual, def.color, Vector3.zero, new Vector3(0.22f, 0.3f, 0.22f), new Vector3(90, 0, 0), o);
@@ -59,6 +60,7 @@ namespace BlastBros
             }
             foreach (var rend in visual.GetComponentsInChildren<Renderer>())
                 rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return visual;
         }
 
         void Update()
@@ -171,7 +173,7 @@ namespace BlastBros
         public static void Explode(Vector3 at, RocketDef def, Bro owner)
         {
             Fx.Explosion(at, def.radius, def.color, owner, def.googly);
-            Sfx.Play(Sfx.Boom, at, def.googly ? 1f : 0.85f, def.googly ? 0.7f : 1f);
+            Sfx.PlayBlast(at, def.googly, def == Rockets.Bomblet);
 
             foreach (var bro in Bro.All)
             {

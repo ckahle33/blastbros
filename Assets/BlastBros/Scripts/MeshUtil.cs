@@ -44,7 +44,56 @@ namespace BlastBros
                 cone.SetNormals(norms);
                 cone.SetTriangles(tris, 0);
                 cone.RecalculateBounds();
+                cone = Smoothed(cone);
                 return cone;
+            }
+        }
+
+        static readonly Dictionary<Mesh, Mesh> smoothed = new Dictionary<Mesh, Mesh>();
+
+        // A copy of the mesh with smoothed normals in UV3 (averaged across vertices that share a
+        // position). The toon outline pass pushes along these, so box corners and cylinder rims
+        // outline without cracks. Returns the mesh itself if it already has them or isn't readable.
+        public static Mesh Smoothed(Mesh src)
+        {
+            if (src == null || !src.isReadable) return src;
+            if (smoothed.TryGetValue(src, out var done) && done != null) return done;
+            var probe = new List<Vector3>();
+            src.GetUVs(3, probe);
+            if (probe.Count == src.vertexCount) return src;
+
+            var verts = src.vertices;
+            var norms = src.normals;
+            var acc = new Dictionary<Vector3Int, Vector3>();
+            Vector3Int Key(Vector3 p) => new Vector3Int(Mathf.RoundToInt(p.x * 10000f), Mathf.RoundToInt(p.y * 10000f), Mathf.RoundToInt(p.z * 10000f));
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var k = Key(verts[i]);
+                acc.TryGetValue(k, out var sum);
+                acc[k] = sum + norms[i];
+            }
+            var outNorms = new List<Vector3>(verts.Length);
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var s = acc[Key(verts[i])];
+                outNorms.Add(s.sqrMagnitude > 1e-8f ? s.normalized : norms[i]);
+            }
+
+            var m = src == cone ? src : Object.Instantiate(src);
+            m.name = src.name + "_Smooth";
+            m.SetUVs(3, outNorms);
+            smoothed[src] = m;
+            return m;
+        }
+
+        // Swap every toon-shaded mesh in the loaded scene (arena, launcher) for its smoothed copy.
+        public static void SmoothSceneToonMeshes(Shader toon)
+        {
+            foreach (var mf in Object.FindObjectsByType<MeshFilter>(FindObjectsInactive.Include))
+            {
+                var r = mf.GetComponent<Renderer>();
+                if (r == null || r.sharedMaterial == null || r.sharedMaterial.shader != toon) continue;
+                mf.sharedMesh = Smoothed(mf.sharedMesh);
             }
         }
 
@@ -60,6 +109,8 @@ namespace BlastBros
             if (name != null) go.name = name;
             go.transform.SetParent(parent, false);
             go.GetComponent<Renderer>().sharedMaterial = mat;
+            var mf = go.GetComponent<MeshFilter>();
+            mf.sharedMesh = Smoothed(mf.sharedMesh);
             return go;
         }
 

@@ -13,7 +13,7 @@ namespace BlastBros
         public Transform viewModel;              // launcher held in front of the camera
 
         Bro bro;
-        InputAction move, look, attack, jump, next, previous, slot, scroll, cancel;
+        InputAction move, look, attack, jump, next, previous, slot, scroll;
         Vector2 mouseLook, stickLook;
         bool fireHeld;
         float kick;
@@ -31,7 +31,6 @@ namespace BlastBros
             previous = actions.FindAction("Player/Previous");
             slot = actions.FindAction("Player/RocketSlot");
             scroll = actions.FindAction("Player/RocketScroll");
-            cancel = actions.FindAction("UI/Cancel");
 
             Sub(move, OnMove);
             Sub(look, OnLook);
@@ -41,7 +40,6 @@ namespace BlastBros
             if (previous != null) previous.performed += OnPrevious;
             if (slot != null) slot.performed += OnSlot;
             if (scroll != null) scroll.performed += OnScroll;
-            if (cancel != null) cancel.performed += OnCancel;
         }
 
         void OnDisable()
@@ -54,7 +52,6 @@ namespace BlastBros
             if (previous != null) previous.performed -= OnPrevious;
             if (slot != null) slot.performed -= OnSlot;
             if (scroll != null) scroll.performed -= OnScroll;
-            if (cancel != null) cancel.performed -= OnCancel;
             bro.moveInput = Vector2.zero;
             bro.jumpHeld = false;
             fireHeld = false;
@@ -99,16 +96,12 @@ namespace BlastBros
             if (c.control != null && int.TryParse(c.control.name, out int n) && n >= 1 && n <= Rockets.All.Length) Select(n - 1);
         }
 
-        void OnCancel(InputAction.CallbackContext c)
-        {
-            var loop = GameLoop.Instance;
-            if (loop != null && loop.State == RunState.Running) loop.SetPaused(!loop.Paused);
-        }
-
         public void Cycle(int dir) => Select((bro.RocketIndex + dir + Rockets.All.Length) % Rockets.All.Length);
 
         public void Select(int index)
         {
+            var loop = GameLoop.Instance;
+            if (!loop || loop.Paused || loop.State != RunState.Running) return;
             if (index == bro.RocketIndex) return;
             bro.RocketIndex = index;
             Sfx.PlayUI(Sfx.Click);

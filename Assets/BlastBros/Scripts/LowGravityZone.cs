@@ -11,6 +11,9 @@ namespace BlastBros
         public float radius = 8f;
         public float life = 6f;
         float age;
+        Renderer ring;
+        MaterialPropertyBlock properties;
+        static readonly int Opacity = Shader.PropertyToID("_Opacity");
 
         void OnEnable() => zones.Add(this);
         void OnDisable() => zones.Remove(this);
@@ -29,10 +32,36 @@ namespace BlastBros
             var zone = go.AddComponent<LowGravityZone>();
             zone.radius = radius;
             zone.life = life;
-            // A flat ring marks the zone; little sparkles drift up through it.
-            var ring = MeshUtil.Primitive(PrimitiveType.Cylinder, go.transform, MaterialCache.Puff(Palette.SkyHorizon, Palette.Paper));
-            ring.transform.localScale = new Vector3(radius * 2, 0.04f, radius * 2);
-            Object.Destroy(ring.GetComponent<Collider>());
+            zone.CreateRing();
+            Sfx.Play(Sfx.Moon, at, 0.65f);
+        }
+
+        void CreateRing()
+        {
+            var loop = GameLoop.Instance;
+            if (!loop || !loop.GravityRingMaterial) return;
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = "Gravity Ring";
+            var collider = quad.GetComponent<Collider>();
+            collider.enabled = false;
+            Destroy(collider);
+            quad.transform.SetParent(transform, false);
+            quad.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            quad.transform.localScale = Vector3.one * (radius * 2f);
+            ring = quad.GetComponent<Renderer>();
+            ring.sharedMaterial = loop.GravityRingMaterial;
+            ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            properties = new MaterialPropertyBlock();
+            UpdateOpacity();
+        }
+
+        void UpdateOpacity()
+        {
+            if (!ring || !GameLoop.Instance) return;
+            // Keep the boundary at its gameplay radius throughout the fade.
+            float fade = Mathf.SmoothStep(0f, 1f, Mathf.Min(age / 0.22f, (life - age) / 0.65f));
+            properties.SetFloat(Opacity, GameLoop.Instance.gravityRingOpacity * fade);
+            ring.SetPropertyBlock(properties);
         }
 
         void Update()
@@ -44,8 +73,7 @@ namespace BlastBros
                 p.y = transform.position.y + Random.Range(0f, 2f);
                 Fx.Puff(p, 0.25f, Palette.Paper, Palette.SkyHorizon, Vector3.up * 2.5f, 1.2f);
             }
-            float k = Mathf.Clamp01(Mathf.Min(age * 4f, (life - age) * 2f));
-            transform.localScale = Vector3.one * Mathf.Max(0.01f, k);
+            UpdateOpacity();
             if (age > life) Destroy(gameObject);
         }
     }

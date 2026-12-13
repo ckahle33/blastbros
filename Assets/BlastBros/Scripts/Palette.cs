@@ -6,26 +6,29 @@ namespace BlastBros
     //   Style:   Saturday-morning cel-shaded sky-island brawl: three hard toon bands, chunky ink
     //            outlines, candy colors on a sunny floating island.
     //   Palette: the named colors below, each named for its job.
-    //   Mood:    High sun from the south-east; warm key light, cool violet shadows; the sky
-    //            bounce keeps shade sides candy-bright, never gray.
+    //   Warm biscuit floor, lavender platforms and a blue-to-pink sky from the browser arena.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class Palette
     {
         static Color Hex(string hex) => ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.magenta;
 
-        public static readonly Color Grass = Hex("#7ED957");      // island floor
-        public static readonly Color Stone = Hex("#EADCC2");      // keep, towers, steps
+        public static readonly Color FloorSide = Hex("#FF8A5B");
+        public static readonly Color FloorLight = Hex("#FFF4DE");
+        public static readonly Color FloorDark = Hex("#FFE3B3");
+        public static readonly Color PlatformSide = Hex("#8B6CFF");
+        public static readonly Color PlatformLight = Hex("#F3E9FF");
+        public static readonly Color PlatformDark = Hex("#E2D0FF");
         public static readonly Color Clay = Hex("#A0705C");       // rock under the island
-        public static readonly Color Crate = Hex("#F2994A");      // props
+        public static readonly Color Crate = Hex("#FFC93C");      // props
         public static readonly Color Pad = Hex("#3FD0C9");        // jump pads
         public static readonly Color Shadow = Hex("#5B4B8A");     // toon shadow tint
         public static readonly Color Ink = Hex("#1A1030");        // outlines, UI ink
         public static readonly Color Accent = Hex("#FF3D7F");     // hot pink: rockets, highlights
         public static readonly Color Sun = Hex("#FFD23F");        // explosions, UI highlights
         public static readonly Color Paper = Hex("#FFFAF0");      // UI panels, smoke
-        public static readonly Color SkyTop = Hex("#5CC8FF");
-        public static readonly Color SkyHorizon = Hex("#CFF4FF");
-        public static readonly Color SkyBottom = Hex("#FFE7B8");
+        public static readonly Color SkyTop = Hex("#3B86FF");
+        public static readonly Color SkyHorizon = Hex("#BFE6FF");
+        public static readonly Color SkyBottom = Hex("#FFD3EA");
         public static readonly Color KeyLight = Hex("#FFF2DC");
         public static readonly Color AmbientSky = Hex("#9FD8FF");
         public static readonly Color AmbientEquator = Hex("#D9D2E9");

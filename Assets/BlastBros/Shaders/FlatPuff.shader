@@ -76,7 +76,12 @@ Shader "BlastBros/FlatPuff"
                 float3 dir = posWS - centerWS;
                 float len = length(dir);
                 dir = len > 1e-4 ? dir / len : float3(0, 1, 0);
-                posWS += dir * _OutlineWidth * distance(posWS, GetCameraPositionWS());
+                // Thin the ink as the puff shrinks, or vanishing puffs leave black specks behind.
+                float radiusWS = len;
+                float dist = distance(posWS, GetCameraPositionWS());
+                float pxSize = radiusWS / max(dist, 0.01);           // puff radius in view-angle units
+                float thin = saturate(pxSize / (_OutlineWidth * 6.0));
+                posWS += dir * _OutlineWidth * dist * thin;
                 return TransformWorldToHClip(posWS);
             }
 

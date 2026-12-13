@@ -1,6 +1,7 @@
-// Blast Bros toon shader (URP): three hard light bands tinted toward the palette's
-// shadow color, cast shadows banded too, and an ink outline pass that pushes the
-// silhouette out from the object's center so boxes and spheres outline without gaps.
+// Blast Bros toon shader (URP): two hard light bands (lit / violet shade), cast shadows
+// in the same shade, a crisp rim, and an ink outline pass. The outline follows smoothed
+// normals baked into UV3 by MeshUtil.Smoothed (so hard-edged boxes outline without gaps)
+// and is sized in screen pixels, so every line in the game has the same weight.
 Shader "BlastBros/Toon"
 {
     Properties
@@ -9,7 +10,9 @@ Shader "BlastBros/Toon"
         _ShadowTint ("Shadow Tint", Color) = (0.36, 0.29, 0.54, 1)
         _OutlineColor ("Outline Color", Color) = (0.10, 0.06, 0.19, 1)
         _OutlineWidth ("Outline Width", Range(0, 0.02)) = 0.0045
-        _Checker ("Checker Strength", Range(0, 0.3)) = 0
+        [ToggleUI] _Checker ("Tiled Top", Float) = 0
+        _TileLight ("Light Tile", Color) = (1, 0.96, 0.87, 1)
+        _TileDark ("Dark Tile", Color) = (1, 0.89, 0.70, 1)
         _CheckerScale ("Checker Size (m)", Float) = 3
         _RimStrength ("Rim Strength", Range(0, 1)) = 0.25
     }
@@ -23,6 +26,7 @@ Shader "BlastBros/Toon"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _BaseColor;
+            half4 _TileLight, _TileDark;
             half4 _ShadowTint;
             half4 _OutlineColor;
             float _OutlineWidth;
@@ -86,24 +90,27 @@ Shader "BlastBros/Toon"
 
                 half ndl = saturate(dot(n, light.direction));
                 half lit = ndl * light.shadowAttenuation;
-                // Three bands: shadow, mid, full. Narrow smoothstep edges keep them crisp but antialiased.
-                half band = smoothstep(0.08, 0.12, lit) * 0.5 + smoothstep(0.52, 0.56, lit) * 0.5;
+                // Two hard bands: shade or lit. A narrow smoothstep keeps the edge crisp but antialiased.
+                half band = smoothstep(0.17, 0.2, lit);
 
                 half3 baseCol = _BaseColor.rgb;
-                if (_Checker > 0)
+                if (_Checker > 0.5 && n.y > 0.90)
                 {
-                    float2 c = floor(i.positionWS.xz / _CheckerScale);
-                    half k = fmod(abs(c.x + c.y), 2.0);
-                    baseCol *= lerp(1.0 - _Checker, 1.0, k);
+                    // Filter the grid across a pixel footprint to avoid shimmering in the distance.
+                    float2 uv = i.positionWS.xz / max(_CheckerScale, 0.01);
+                    float2 footprint = max(fwidth(uv), 0.0001);
+                    float2 a = abs(frac((uv - 0.5 * footprint) * 0.5) - 0.5);
+                    float2 b = abs(frac((uv + 0.5 * footprint) * 0.5) - 0.5);
+                    float2 grid = 2.0 * (a - b) / footprint;
+                    baseCol = lerp(_TileDark.rgb, _TileLight.rgb, saturate(0.5 + 0.5 * grid.x * grid.y));
                 }
 
-                half3 shade = baseCol * _ShadowTint.rgb;
-                half3 col = lerp(shade, baseCol, band) * lerp(half3(1, 1, 1), light.color, 0.35);
-                col += baseCol * SampleSH(n) * 0.18;
+                half3 shade = baseCol * lerp(_ShadowTint.rgb, half3(0.56, 0.56, 0.68), 0.58);
+                half3 col = lerp(shade, baseCol, band) * lerp(half3(1, 1, 1), saturate(light.color), 0.18);
 
                 float3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half rim = smoothstep(0.62, 0.66, 1.0 - saturate(dot(n, viewDir))) * band;
-                col += rim * _RimStrength * baseCol;
+                col += rim * _RimStrength * baseCol * (1.0 - baseCol);
 
                 col = MixFog(col, i.fogFactor);
                 return half4(col, 1);
@@ -127,6 +134,7 @@ Shader "BlastBros/Toon"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                float3 smoothOS : TEXCOORD3;   // smoothed normal from MeshUtil.Smoothed; zero if absent
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -141,15 +149,25 @@ Shader "BlastBros/Toon"
                 Varyings o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 float3 posWS = TransformObjectToWorld(v.positionOS.xyz);
-                float3 centerWS = TransformObjectToWorld(float3(0, 0, 0));
-                float3 dir = posWS - centerWS;
-                float len = length(dir);
-                dir = len > 1e-4 ? dir / len : float3(0, 1, 0);
-                // Constant width on screen: grow with distance from the camera.
-                float dist = distance(posWS, GetCameraPositionWS());
-                posWS += dir * _OutlineWidth * dist;
-                o.positionCS = TransformWorldToHClip(posWS);
-                o.fogFactor = ComputeFogFactor(o.positionCS.z);
+                float3 dirWS;
+                if (dot(v.smoothOS, v.smoothOS) > 0.01)
+                    dirWS = TransformObjectToWorldNormal(v.smoothOS);
+                else
+                {
+                    // Fallback for meshes without baked normals: push out from the object's center.
+                    dirWS = posWS - TransformObjectToWorld(float3(0, 0, 0));
+                    dirWS = dot(dirWS, dirWS) > 1e-8 ? normalize(dirWS) : float3(0, 1, 0);
+                }
+                float4 posCS = TransformWorldToHClip(posWS);
+                float2 nCS = mul((float3x3)UNITY_MATRIX_VP, dirWS).xy;
+                float l = length(nCS);
+                nCS = l > 1e-5 ? nCS / l : float2(0, 0);
+                // Width in pixels (0.0045 -> ~5px at 1080p, never under ~3px), thinning past
+                // 10m so far-away things don't turn into ink blobs.
+                float px = _OutlineWidth * 1100.0 * max(_ScreenParams.y / 1080.0, 0.7) * lerp(1.0, 0.5, saturate((posCS.w - 10.0) / 50.0));
+                posCS.xy += nCS * px * 2.0 / _ScreenParams.xy * posCS.w;
+                o.positionCS = posCS;
+                o.fogFactor = ComputeFogFactor(posCS.z);
                 return o;
             }
 

@@ -30,8 +30,8 @@ Material:
     - _OutlineWidth: 0.0045
     - _RimStrength: 0.25
     m_Colors:
-    - _BaseColor: {r: 0.9490196, g: 0.6, b: 0.2901961, a: 1}
+    - _BaseColor: {r: 1, g: 0.78823529, b: 0.23529412, a: 1}
     - _OutlineColor: {r: 0.101960786, g: 0.0627451, b: 0.1882353, a: 1}
-    - _ShadowTint: {r: 0.5806372, g: 0.42617646, b: 0.5501961, a: 1.15}
+    - _ShadowTint: {r: 0.59529412, g: 0.48029412, b: 0.53441176, a: 1.15}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

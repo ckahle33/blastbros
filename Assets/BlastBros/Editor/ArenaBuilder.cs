@@ -21,7 +21,7 @@ namespace BlastBros.EditorTools
         const string MatDir = Root + "/Materials";
         const string ScenePath = Root + "/Scenes/Arena.unity";
 
-        static Shader toon, puff, sky;
+        static Shader toon, puff, sky, gravityRing;
 
         [MenuItem("Blast Bros/Rebuild Arena Scene")]
         public static string Build()
@@ -29,7 +29,8 @@ namespace BlastBros.EditorTools
             toon = Shader.Find("BlastBros/Toon");
             puff = Shader.Find("BlastBros/FlatPuff");
             sky = Shader.Find("BlastBros/SkyGradient");
-            if (toon == null || puff == null || sky == null) throw new System.Exception("Blast Bros shaders not found (check the console for shader errors).");
+            gravityRing = Shader.Find("BlastBros/GravityRing");
+            if (toon == null || puff == null || sky == null || gravityRing == null) throw new System.Exception("Blast Bros shaders not found (check the console for shader errors).");
 
             Directory.CreateDirectory(MatDir);
             Directory.CreateDirectory(Root + "/Scenes");
@@ -82,7 +83,7 @@ namespace BlastBros.EditorTools
 
         // ---------- materials & meshes ----------
 
-        static Material Toon(string name, Color c, float outline = -1, float checker = 0)
+        static Material Toon(string name, Color c, float outline = -1)
         {
             string path = $"{MatDir}/{name}.mat";
             var m = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -92,10 +93,20 @@ namespace BlastBros.EditorTools
             m.SetColor("_ShadowTint", Palette.ShadowFor(c));
             m.SetColor("_OutlineColor", Palette.Ink);
             m.SetFloat("_OutlineWidth", outline >= 0 ? outline : 0.0045f);
-            m.SetFloat("_Checker", checker);
+            m.SetFloat("_Checker", 0f);
             m.enableInstancing = true;
             EditorUtility.SetDirty(m);
             return m;
+        }
+
+        static Material Tiled(string name, Color side, Color light, Color dark, float outline)
+        {
+            var mat = Toon(name, side, outline);
+            mat.SetFloat("_Checker", 1f);
+            mat.SetFloat("_CheckerScale", 1.5f);
+            mat.SetColor("_TileLight", light);
+            mat.SetColor("_TileDark", dark);
+            return mat;
         }
 
         static Material Puff(string name, Color c, Color rim)
@@ -155,21 +166,22 @@ namespace BlastBros.EditorTools
             RenderSettings.fogStartDistance = 80f;
             RenderSettings.fogEndDistance = 280f;
 
-            // Global Volume: the scene-lighting floor's bright-toon values.
+            // Keep the paper and pastel tiles distinct in direct sunlight.
             string profilePath = Root + "/Settings/ArenaVolume.asset";
             AssetDatabase.DeleteAsset(profilePath);
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             AssetDatabase.CreateAsset(profile, profilePath);
             var tone = profile.Add<Tonemapping>(true);
-            tone.mode.Override(TonemappingMode.Neutral);
+            // No tonemapping: flat cel colors stay exactly the palette's colors.
+            tone.mode.Override(TonemappingMode.None);
             var bloom = profile.Add<Bloom>(true);
-            bloom.intensity.Override(0.35f);
+            bloom.intensity.Override(0.08f);
             bloom.threshold.Override(1.1f);
             var vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.22f);
+            vignette.intensity.Override(0.14f);
             var adjust = profile.Add<ColorAdjustments>(true);
-            adjust.saturation.Override(10f);
-            adjust.contrast.Override(6f);
+            adjust.saturation.Override(-8f);
+            adjust.contrast.Override(-2f);
             foreach (var comp in profile.components) AssetDatabase.AddObjectToAsset(comp, profile);
             EditorUtility.SetDirty(profile);
 
@@ -219,8 +231,9 @@ namespace BlastBros.EditorTools
 
         static void BuildIsland(Transform arena, Mesh cone)
         {
-            var grass = Toon("Grass", Palette.Grass, 0.003f, 0.12f);
-            var stone = Toon("Stone", Palette.Stone, 0.004f);
+            // Retain the existing material paths so saved scenes keep their references.
+            var grass = Tiled("Grass", Palette.FloorSide, Palette.FloorLight, Palette.FloorDark, 0.003f);
+            var stone = Tiled("Stone", Palette.PlatformSide, Palette.PlatformLight, Palette.PlatformDark, 0.004f);
             var clay = Toon("Clay", Palette.Clay, 0.003f);
             var crate = Toon("Crate", Palette.Crate, 0.0045f);
             var pad = Toon("Pad", Palette.Pad, 0.004f);
@@ -493,6 +506,7 @@ namespace BlastBros.EditorTools
             loop.titleCamera = titleCam;
             loop.toonShader = toon;
             loop.puffShader = puff;
+            loop.gravityRingShader = gravityRing;
 
             var fxGo = new GameObject("Fx");
             var fx = fxGo.AddComponent<Fx>();
@@ -502,7 +516,9 @@ namespace BlastBros.EditorTools
             new GameObject("Sfx").AddComponent<Sfx>();
 
             var hudGo = new GameObject("HUD", typeof(RectTransform));
-            hudGo.AddComponent<Hud>();
+            var hud = hudGo.AddComponent<Hud>();
+            hud.displayTypeface = AssetDatabase.LoadAssetAtPath<Font>(Root + "/Fonts/LilitaOne-Regular.ttf");
+            hud.labelTypeface = AssetDatabase.LoadAssetAtPath<Font>(Root + "/Fonts/Nunito-ExtraBold.ttf");
 
             var es = new GameObject("EventSystem");
             es.AddComponent<EventSystem>();

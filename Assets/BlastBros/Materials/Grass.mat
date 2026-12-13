@@ -25,13 +25,15 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Checker: 0.12
-    - _CheckerScale: 3
+    - _Checker: 1
+    - _CheckerScale: 1.5
     - _OutlineWidth: 0.003
     - _RimStrength: 0.25
     m_Colors:
-    - _BaseColor: {r: 0.49411765, g: 0.8509804, b: 0.34117648, a: 1}
+    - _BaseColor: {r: 1, g: 0.54117647, b: 0.35686275, a: 1}
+    - _TileLight: {r: 1, g: 0.95686275, b: 0.87058824, a: 1}
+    - _TileDark: {r: 1, g: 0.89019608, b: 0.70196078, a: 1}
     - _OutlineColor: {r: 0.101960786, g: 0.0627451, b: 0.1882353, a: 1}
-    - _ShadowTint: {r: 0.4498529, g: 0.49833333, b: 0.56485295, a: 1.15}
+    - _ShadowTint: {r: 0.59529412, g: 0.40926471, b: 0.56936275, a: 1.15}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

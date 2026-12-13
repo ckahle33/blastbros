@@ -26,7 +26,7 @@ namespace BlastBros
                 {
                     bro.velocity = pad.launchVelocity;
                     pad.squashT = 1f;
-                    Sfx.Play(Sfx.Boing, pad.transform.position, 0.8f);
+                    Sfx.Play(Sfx.Pad, pad.transform.position, 0.8f);
                     return;
                 }
             }

@@ -59,20 +59,30 @@ namespace BlastBros
             var go = Instance.Get(MaterialCache.Puff(Palette.Sun, Palette.Accent));
             go.transform.position = pos;
             Instance.live.Add(new Puffy { t = go.transform, life = 0.32f, size = radius * 1.5f, blast = true });
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < 6; i++)
             {
                 var dir = Random.onUnitSphere;
                 dir.y = Mathf.Abs(dir.y) * 0.8f + 0.2f;
                 Puff(pos + dir * 0.3f, Random.Range(0.6f, 1.2f) * radius * 0.28f, Palette.Paper,
                     Color.Lerp(Palette.Paper, Palette.Sun, 0.55f), dir * Random.Range(2f, 6f), Random.Range(0.5f, 0.9f));
             }
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 3; i++)
             {
                 Puff(pos, Random.Range(0.15f, 0.3f), color, Palette.Sun, Random.onUnitSphere * Random.Range(6f, 12f) + Vector3.up * 4f, 0.5f);
             }
             Shake(pos, mega ? 1.6f : 1f);
-            Hud.Instance?.Word(pos, mega ? "YEET!" : Words[Random.Range(0, Words.Length)], color);
+            // Comic words only for blasts near you (or Mega Yeets), at most one every 0.4s,
+            // so the screen doesn't fill with overlapping text.
+            var cam = Camera.main;
+            bool near = cam != null && Vector3.Distance(cam.transform.position, pos) < 22f;
+            if ((mega || near) && Time.time - lastWordTime > 0.4f)
+            {
+                lastWordTime = Time.time;
+                Hud.Instance?.Word(pos, mega ? "YEET!" : Words[Random.Range(0, Words.Length)], color);
+            }
         }
+
+        static float lastWordTime = -99f;
 
         public static void Shake(Vector3 pos, float strength)
         {

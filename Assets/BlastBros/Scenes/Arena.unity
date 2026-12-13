@@ -15,7 +15,7 @@ RenderSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 10
   m_Fog: 1
-  m_FogColor: {r: 0.8117647, g: 0.95686275, b: 1, a: 1}
+  m_FogColor: {r: 0.74901961, g: 0.90196078, b: 1, a: 1}
   m_FogMode: 1
   m_FogDensity: 0.01
   m_LinearFogStart: 80
@@ -2676,6 +2676,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1c2b9242a68484b46a60519ec28f792c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BlastBros.Hud
+  displayTypeface: {fileID: 12800000, guid: 9e2348acf0b64956921cd7dcebc329c2, type: 3}
+  labelTypeface: {fileID: 12800000, guid: 5855557d6c5847f59895836e882ebab7, type: 3}
 --- !u!224 &436024465
 RectTransform:
   m_ObjectHideFlags: 0
@@ -6731,6 +6733,8 @@ MonoBehaviour:
   titleCamera: {fileID: 2134753662}
   toonShader: {fileID: 4800000, guid: 74ae76d0364639447b8f6569178137fa, type: 3}
   puffShader: {fileID: 4800000, guid: 7ecf88472d027844fa6947b4b06dbb6c, type: 3}
+  gravityRingShader: {fileID: 4800000, guid: c91e6c0729974e20a2789b8e19d8ecb3, type: 3}
+  gravityRingOpacity: 0.46
 --- !u!4 &1006475883
 Transform:
   m_ObjectHideFlags: 0

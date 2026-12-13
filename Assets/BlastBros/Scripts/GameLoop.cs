@@ -30,6 +30,9 @@ namespace BlastBros
         public Transform[] spawnPoints;
         public CinemachineCamera titleCamera;
         public Shader toonShader, puffShader;
+        public Shader gravityRingShader;
+        [Range(0f, 1f)] public float gravityRingOpacity = 0.46f;
+        public Material GravityRingMaterial { get; private set; }
 
         public RunState State { get; private set; } = RunState.Ready;
         public bool Paused { get; private set; }
@@ -44,13 +47,17 @@ namespace BlastBros
             Instance = this;
             Shaders.toon = toonShader;
             Shaders.puff = puffShader;
+            if (gravityRingShader)
+                GravityRingMaterial = new Material(gravityRingShader) { name = "BB_GravityRing" };
             MaterialCache.Clear();
+            MeshUtil.SmoothSceneToonMeshes(toonShader);
             Time.timeScale = 1f;
             TimeLeft = matchSeconds;
         }
 
         void OnDestroy()
         {
+            if (GravityRingMaterial) Destroy(GravityRingMaterial);
             if (Instance == this) Instance = null;
         }
 
