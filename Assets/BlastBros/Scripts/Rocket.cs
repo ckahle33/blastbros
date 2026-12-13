@@ -1,0 +1,205 @@
+using UnityEngine;
+
+namespace BlastBros
+{
+    // A rocket in flight. Moves itself with sphere casts so fast rockets never tunnel through walls.
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+    public class Rocket : MonoBehaviour
+    {
+        public RocketDef def;
+        public Bro owner;
+        Vector3 velocity;
+        int bouncesLeft;
+        float age, trailT;
+        bool stuck;
+        Transform stuckTo;
+        Vector3 stuckOffset;
+        Transform visual;
+
+        const float MaxLife = 8f;
+        static readonly RaycastHit[] hits = new RaycastHit[8];
+
+        public static Rocket Fire(RocketDef def, Bro owner, Vector3 from, Vector3 dir)
+        {
+            var go = new GameObject("Rocket_" + def.name);
+            go.transform.position = from;
+            var r = go.AddComponent<Rocket>();
+            r.def = def;
+            r.owner = owner;
+            r.velocity = dir.normalized * def.speed;
+            r.bouncesLeft = def.bounces;
+            r.BuildVisual();
+            return r;
+        }
+
+        void BuildVisual()
+        {
+            visual = new GameObject("Visual").transform;
+            visual.SetParent(transform, false);
+            visual.localScale = Vector3.one * def.scale;
+            float o = 0.006f;
+            MeshUtil.Part(PrimitiveType.Capsule, visual, def.color, Vector3.zero, new Vector3(0.22f, 0.3f, 0.22f), new Vector3(90, 0, 0), o);
+            var nose = MeshUtil.ConeObject(visual, MaterialCache.Toon(Palette.Paper, o), "Nose");
+            nose.transform.localPosition = new Vector3(0, 0, 0.36f);
+            nose.transform.localScale = new Vector3(0.22f, 0.2f, 0.22f);
+            nose.transform.localEulerAngles = new Vector3(90, 0, 0);
+            for (int i = 0; i < 3; i++)
+            {
+                var fin = MeshUtil.Part(PrimitiveType.Cube, visual, Palette.Ink, Vector3.zero, new Vector3(0.03f, 0.16f, 0.14f), Vector3.zero, 0);
+                fin.transform.localRotation = Quaternion.Euler(0, 0, i * 120f);
+                fin.transform.localPosition = fin.transform.localRotation * new Vector3(0, 0.13f, -0.22f);
+            }
+            if (def.googly)
+            {
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    var eye = MeshUtil.Part(PrimitiveType.Sphere, visual, Palette.Paper, new Vector3(0.07f * s, 0.1f, 0.2f), Vector3.one * 0.11f, default, 0.004f);
+                    MeshUtil.Part(PrimitiveType.Sphere, eye.transform, Palette.Ink, new Vector3(0, 0.1f, 0.35f), Vector3.one * 0.5f, default, 0);
+                }
+            }
+            foreach (var rend in visual.GetComponentsInChildren<Renderer>())
+                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        void Update()
+        {
+            if (GameLoop.Instance != null && GameLoop.Instance.Paused) return;
+            float dt = Time.deltaTime;
+            age += dt;
+            if ((def.fuse > 0 && age >= def.fuse) || age > MaxLife) { Explode(transform.position, Vector3.up); return; }
+
+            if (stuck)
+            {
+                if (stuckTo != null) transform.position = stuckTo.TransformPoint(stuckOffset);
+                visual.localScale = Vector3.one * def.scale * (1f + Mathf.Sin(age * 30f) * 0.12f);
+                return;
+            }
+
+            velocity.y -= def.gravity * dt;
+            if (def.homing > 0) Home(dt);
+
+            Vector3 step = velocity * dt;
+            float radius = 0.15f * def.scale;
+            int n = Physics.SphereCastNonAlloc(transform.position, radius, step.normalized, hits, step.magnitude, ~0, QueryTriggerInteraction.Ignore);
+            RaycastHit best = default;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                var h = hits[i];
+                if (h.collider.GetComponentInParent<Rocket>() != null) continue;
+                var bro = h.collider.GetComponent<Bro>();
+                if (bro != null && bro == owner) continue;
+                if (h.distance < bestDist) { best = h; bestDist = h.distance; }
+            }
+
+            if (bestDist < float.MaxValue)
+            {
+                var hitBro = best.collider.GetComponent<Bro>();
+                Vector3 at = best.distance > 0 ? transform.position + step.normalized * best.distance : transform.position;
+                Vector3 normal = best.distance > 0 ? best.normal : -step.normalized;
+                if (hitBro == null && bouncesLeft > 0)
+                {
+                    bouncesLeft--;
+                    velocity = Vector3.Reflect(velocity, normal) * 0.82f;
+                    transform.position = at + normal * 0.02f;
+                    Sfx.Play(Sfx.Boing, at, 0.5f, 1.4f);
+                    return;
+                }
+                if (def.sticky)
+                {
+                    stuck = true;
+                    stuckTo = best.collider.transform;
+                    transform.position = at;
+                    stuckOffset = stuckTo.InverseTransformPoint(at);
+                    age = 0f;
+                    Sfx.Play(Sfx.Bonk, at, 0.7f, 0.7f);
+                    return;
+                }
+                Explode(at, normal);
+                return;
+            }
+
+            transform.position += step;
+            if (velocity.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(velocity);
+
+            trailT -= dt;
+            if (trailT <= 0)
+            {
+                trailT = 0.035f;
+                Fx.Puff(transform.position - velocity.normalized * 0.3f * def.scale, 0.22f * def.scale, Palette.Paper,
+                    Color.Lerp(Palette.Paper, def.color, 0.4f), Random.insideUnitSphere * 0.6f, 0.45f);
+            }
+        }
+
+        void Home(float dt)
+        {
+            Bro target = null;
+            float best = 40f;
+            foreach (var b in Bro.All)
+            {
+                if (b == owner || !b.Alive) continue;
+                float d = Vector3.Distance(b.Center, transform.position);
+                if (d < best && Vector3.Dot((b.Center - transform.position).normalized, velocity.normalized) > 0.2f) { best = d; target = b; }
+            }
+            if (target == null) return;
+            Vector3 want = (target.Center - transform.position).normalized * def.speed;
+            velocity = Vector3.RotateTowards(velocity, want, def.homing * dt, def.speed * dt);
+        }
+
+        public void Explode(Vector3 at, Vector3 normal)
+        {
+            Blast.Explode(at, def, owner);
+            if (def.split > 0)
+            {
+                for (int i = 0; i < def.split; i++)
+                {
+                    float a = i * Mathf.PI * 2f / def.split;
+                    var dir = new Vector3(Mathf.Cos(a), 1.3f, Mathf.Sin(a)) + normal * 0.5f;
+                    Fire(Rockets.Bomblet, owner, at + normal * 0.3f, dir);
+                }
+            }
+            if (def.lowGravityZone > 0) LowGravityZone.Spawn(at, 8f, def.lowGravityZone);
+            Destroy(gameObject);
+        }
+    }
+
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+    public static class Blast
+    {
+        static readonly Collider[] near = new Collider[32];
+
+        public static void Explode(Vector3 at, RocketDef def, Bro owner)
+        {
+            Fx.Explosion(at, def.radius, def.color, owner, def.googly);
+            Sfx.Play(Sfx.Boom, at, def.googly ? 1f : 0.85f, def.googly ? 0.7f : 1f);
+
+            foreach (var bro in Bro.All)
+            {
+                if (!bro.Alive) continue;
+                Vector3 to = bro.Center - at;
+                float d = to.magnitude;
+                if (d > def.radius) continue;
+                // Line of sight: walls soak the blast.
+                if (d > 0.5f && Physics.Raycast(at, to.normalized, out var block, d - 0.45f, ~0, QueryTriggerInteraction.Ignore)
+                    && block.collider.GetComponent<Bro>() == null) continue;
+
+                float falloff = 1f - (d / def.radius) * 0.6f;
+                Vector3 dir = (d > 0.01f ? to / d : Vector3.up) + Vector3.up * 0.35f;
+                dir.Normalize();
+                bool self = bro == owner;
+                float kb = def.knockback * falloff * (self ? 0.85f : 1f);
+                bro.TakeBlast(dir * kb, self ? 0f : def.damage * falloff, owner);
+            }
+
+            int n = Physics.OverlapSphereNonAlloc(at, def.radius * 1.5f, near, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var rb = near[i].attachedRigidbody;
+                if (rb == null || rb.isKinematic) continue;
+                Vector3 to = rb.worldCenterOfMass - at;
+                float falloff = 1f - Mathf.Clamp01(to.magnitude / (def.radius * 1.5f));
+                rb.AddForce((to.normalized + Vector3.up * 0.5f).normalized * def.knockback * 1.3f * falloff, ForceMode.VelocityChange);
+            }
+        }
+    }
+}
