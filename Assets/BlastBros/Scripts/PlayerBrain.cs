@@ -15,7 +15,14 @@ namespace BlastBros
         Bro bro;
         InputAction move, look, attack, jump, next, previous, slot, scroll;
         Vector2 mouseLook, stickLook;
-        bool fireHeld;
+        bool fireHeld, firePressed;
+        internal bool ReadFire()
+        {
+            bool fire = fireHeld || firePressed;
+            firePressed = false;
+            return fire;
+        }
+        internal void Recoil() => kick = 1f;
         float kick;
 
         void Awake() { bro = GetComponent<Bro>(); }
@@ -73,7 +80,11 @@ namespace BlastBros
 
         void OnMove(InputAction.CallbackContext c) => bro.moveInput = c.ReadValue<Vector2>();
         void OnJump(InputAction.CallbackContext c) => bro.jumpHeld = c.ReadValueAsButton();
-        void OnAttack(InputAction.CallbackContext c) => fireHeld = c.ReadValueAsButton();
+        void OnAttack(InputAction.CallbackContext c)
+        {
+            fireHeld = c.ReadValueAsButton();
+            if (fireHeld && GameLoop.Instance && GameLoop.Instance.IsGuest) firePressed = true;
+        }
 
         void OnLook(InputAction.CallbackContext c)
         {
@@ -107,7 +118,7 @@ namespace BlastBros
         public void Select(int index)
         {
             var loop = GameLoop.Instance;
-            if (!loop || loop.Paused || loop.State != RunState.Running) return;
+            if (!loop || loop.MenuOpen || loop.State != RunState.Running) return;
             if (index == Rockets.Clingy && !bro.HasClingy)
             {
                 if (Hud.Instance) Hud.Instance.Show("FIND CLINGY!", Palette.PlatformDark);
@@ -121,12 +132,19 @@ namespace BlastBros
         void Update()
         {
             var loop = GameLoop.Instance;
-            bool playing = loop != null && loop.State == RunState.Running && !loop.Paused;
+            bool playing = loop != null && loop.State == RunState.Running && !loop.MenuOpen;
             Cursor.lockState = playing ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !playing;
 
             if (!playing)
             {
+                firePressed = false;
+                if (loop && loop.MenuOpen && !loop.Paused)
+                {
+                    bro.moveInput = Vector2.zero;
+                    bro.jumpHeld = false;
+                    fireHeld = false;
+                }
                 mouseLook = Vector2.zero;
                 return;
             }
@@ -138,7 +156,7 @@ namespace BlastBros
             bro.yaw += delta.x;
             bro.pitch = Mathf.Clamp(bro.pitch - delta.y, -88f, 88f);
 
-            if (fireHeld && bro.Alive)
+            if (fireHeld && bro.Alive && !loop.IsGuest)
             {
                 var cam = Camera.main;
                 Vector3 origin = cam ? cam.transform.position : bro.EyePosition;

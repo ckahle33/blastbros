@@ -24,7 +24,11 @@ namespace BlastBros
 
         static readonly string[] Words = { "KABLAM!", "BOOM!", "POW!", "WHAM!", "KAPOW!", "BONK!", "FWOOSH!" };
 
-        void Awake() { Instance = this; }
+        void Awake()
+        {
+            if (DedicatedServer.Requested) { enabled = false; return; }
+            Instance = this;
+        }
         void OnDestroy() { if (Instance == this) Instance = null; }
 
         GameObject Get(Material mat)

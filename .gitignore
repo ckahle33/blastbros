@@ -53,3 +53,6 @@ crashlytics-build.properties
 # OS files
 .DS_Store
 Thumbs.db
+
+# Steamworks local development override
+/steam_appid.txt

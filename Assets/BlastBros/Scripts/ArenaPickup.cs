@@ -15,6 +15,12 @@ namespace BlastBros
         string notice;
         float availableAt;
         Camera view;
+        internal Reward Kind => reward;
+        internal bool Visible
+        {
+            get => icon.gameObject.activeSelf;
+            set { if (Visible != value) icon.gameObject.SetActive(value); }
+        }
 
         internal static void Place(Transform root, Reward type, Vector3 floor, float delay = 0)
         {
@@ -78,11 +84,13 @@ namespace BlastBros
         {
             var loop = GameLoop.Instance;
             if (!loop || loop.State != RunState.Running || loop.Paused || !icon || Time.time < availableAt) return;
-            if (!icon.gameObject.activeSelf) icon.gameObject.SetActive(true);
+            if (loop.IsGuest && !Visible) return;
+            if (!Visible) Visible = true;
             icon.localPosition = Vector3.up * (1.25f + .13f * Mathf.Sin(Time.time * 3.5f));
             if (!view) view = Camera.main;
             if (view) icon.rotation = view.transform.rotation;
             if (reward == Reward.Clingy) icon.Rotate(0, Time.time * 95, 0);
+            if (loop.IsGuest) return;
 
             foreach (var b in Bro.All)
             {

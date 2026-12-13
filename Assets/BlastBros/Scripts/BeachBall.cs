@@ -33,7 +33,7 @@ namespace BlastBros
 
         void Update()
         {
-            if (transform.position.y < -40f)
+            if (!rb.isKinematic && transform.position.y < -40f)
             {
                 rb.position = home + Vector3.up * 8f;
                 rb.linearVelocity = Vector3.zero;

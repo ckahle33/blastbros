@@ -83,20 +83,27 @@ namespace BlastBros
                 b.gameObject.SetActive(true);
             }
 
-            // The human is the first seat. Round-robin assignment keeps every
-            // roster within one fighter of the others, even with odd totals.
-            player.Team = TeamCount == 0 ? -1 : 0;
+            // Team colors and ally markers use the same seat order on every machine.
+            int local = Network?.LocalSeat ?? 0;
+            player.Team = TeamCount == 0 ? -1 : local % TeamCount;
             for (int i = 0; i < bots.Count; i++)
             {
                 var b = bots[i];
-                b.Team = TeamCount == 0 ? -1 : (i + 1) % TeamCount;
-                if (TeamCount == 0) continue;
-                var look = b.model.outfit;
-                look.body = uniforms[b.Team];
-                if (look.accent == look.body) look.accent = 7;
+                int seat = Network?.Seat(i + 1) ?? i + 1;
+                b.Team = TeamCount == 0 ? -1 : seat % TeamCount;
+                bool human = Network?.Human(seat) == true;
+                if (IsGuest || human) b.GetComponent<BotBrain>().enabled = false;
+                if (human) b.displayName = "P" + (seat + 1);
+                if (TeamCount == 0 && !human) continue;
+                var look = human ? Network.Look(seat) : b.model.outfit;
+                if (TeamCount > 0)
+                {
+                    look.body = uniforms[b.Team];
+                    if (look.accent == look.body) look.accent = 7;
+                }
                 b.model.outfit = look;
                 b.model.Build();
-                if (b.Team == player.Team)
+                if (b.AlliedWith(player))
                 {
                     var ally = MeshUtil.ConeObject(b.model.transform, MaterialCache.Toon(Palette.SkyHorizon), "Ally marker");
                     ally.transform.localPosition = Vector3.up * 2.14f;
@@ -147,8 +154,8 @@ namespace BlastBros
             }
             else
             {
-                for (int i = 1; i < TeamCount; i++)
-                    if (teamScores[i] >= teamScores[0]) return false;
+                for (int i = 0; i < TeamCount; i++)
+                    if (i != player.Team && teamScores[i] >= teamScores[player.Team]) return false;
             }
             return true;
         }

@@ -31,6 +31,7 @@ namespace BlastBros
             if (def.homing > 0) r.PickTarget();
             r.bouncesLeft = def.bounces;
             r.visual = BuildVisual(go.transform, def);
+            if (GameLoop.Instance) GameLoop.Instance.Network?.Track(r);
             return r;
         }
 
@@ -167,6 +168,7 @@ namespace BlastBros
 
         public void Explode(Vector3 at, Vector3 normal)
         {
+            if (GameLoop.Instance) GameLoop.Instance.Network?.Impact(this, at);
             Blast.Explode(at, def, owner);
             if (def.split > 0)
             {

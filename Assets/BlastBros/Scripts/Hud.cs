@@ -11,7 +11,7 @@ namespace BlastBros
     // Every panel is a rounded paper card with an ink outline and an ink drop shadow, like a
     // comic-book caption box. Listens to GameLoop; never reaches into gameplay.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-    public class Hud : MonoBehaviour
+    public partial class Hud : MonoBehaviour
     {
         public static Hud Instance { get; private set; }
         public Font displayTypeface, labelTypeface;
@@ -60,6 +60,7 @@ namespace BlastBros
 
         void Awake()
         {
+            if (DedicatedServer.Requested) { enabled = false; return; }
             Instance = this;
             Options.Load();
             displayFont = CreateFont(displayTypeface);
@@ -249,14 +250,17 @@ namespace BlastBros
                 mapRows.Add((row, badge, number, title, hint, edit));
             }
 
-            playButton = Button(menu, "PLAY", mid, new Vector2(-123, -336), new Vector2(316, 92), () => {
+            playButton = Button(menu, "PLAY", mid, new Vector2(-203, -336), new Vector2(156, 78), () => {
                 if (customPage && loop.ArenaIndex < Arenas.Maps.Length) { EditMap(0); return; }
                 CommitCap(scoreCap.text);
                 Sfx.PlayUI(Cue.Start);
                 loop.StartRun();
             });
             playButton.name = "StartButton";
-            LockerButton(titlePanel, mid, new Vector2(171, -336), new Vector2(220, 92), menu);
+            var online = Button(menu, "ONLINE", mid, new Vector2(-11, -336), new Vector2(189, 78), OpenNetwork);
+            online.name = "OnlineButton";
+            online.image.color = Palette.Shadow;
+            LockerButton(titlePanel, mid, new Vector2(191, -336), new Vector2(180, 78), menu);
 
             SettingsButton(titlePanel, titleLayout, mid, new Vector2(804, 439), new Vector2(220, 70));
             arenaTitle = Text(titleLayout, "", 85, mid, new Vector2(342, 431), Palette.Sun);
@@ -285,6 +289,7 @@ namespace BlastBros
             if (!titleLayout) return;
             float scale = Mathf.Min(root.rect.width / 1920f, root.rect.height / 1080f);
             titleLayout.localScale = Vector3.one * scale;
+            if (networkCard) networkCard.localScale = Vector3.one * scale;
         }
 
         void BuildMatchOptions(Vector2 mid)
@@ -467,7 +472,8 @@ namespace BlastBros
             pausePanel = Panel("Pause", 0.7f);
             pausedArena = Text(pausePanel.transform, "", 42, new Vector2(0.5f, 0.78f), Vector2.zero, Palette.Paper);
             pauseRules = Text(pausePanel.transform, "", 24, new Vector2(.5f,.55f), Vector2.zero, Palette.Paper);
-            Ink(Text(pausePanel.transform, "PAUSED", 120, new Vector2(0.5f, 0.65f), Vector2.zero, Palette.Sun), 0.28f);
+            pauseHeading = Text(pausePanel.transform, "PAUSED", 120, new Vector2(0.5f, 0.65f), Vector2.zero, Palette.Sun);
+            Ink(pauseHeading, 0.28f);
             Button(pausePanel.transform, "RESUME", new Vector2(0.5f, 0.45f), Vector2.zero, new Vector2(380, 90), () => loop.SetPaused(false)).name = "ResumeButton";
             LockerButton(pausePanel, new Vector2(0.5f, 0.33f), Vector2.zero, new Vector2(380, 90));
             SettingsButton(pausePanel, pausePanel.transform, new Vector2(.5f, .21f), Vector2.zero, new Vector2(380, 90));
@@ -757,7 +763,8 @@ namespace BlastBros
             if (editor != null && editor.IsOpen) editor.Cancel();
             else if (settings != null && settings.IsOpen) settings.Close();
             else if (locker != null && locker.IsOpen) locker.Close(false);
-            else if (loop.State == RunState.Running) loop.SetPaused(!loop.Paused);
+            else if (networkPanel && networkPanel.activeSelf && loop.State == RunState.Ready) CloseNetwork();
+            else if (loop.State == RunState.Running) loop.SetPaused(!loop.MenuOpen);
         }
 
         void OnRectTransformDimensionsChange()
@@ -781,13 +788,23 @@ namespace BlastBros
 
             if (s == RunState.Running)
             {
+                if (networkPanel) networkPanel.SetActive(false);
+                pausedArena.text = loop.ArenaName.ToUpperInvariant();
+                if (loop.Network != null)
+                {
+                    pauseHeading.text = "MATCH LIVE";
+                    pausePanel.transform.Find("LockerButton").gameObject.SetActive(false);
+                    pausePanel.transform.Find("SettingsButton").gameObject.SetActive(false);
+                    pausePanel.transform.Find("RestartButton").GetComponentInChildren<TextMeshProUGUI>().text =
+                        loop.Network.Hosting ? "END MATCH" : "LEAVE MATCH";
+                }
                 BuildPips(myPipRow, myPips, Palette.Accent);
                 BuildPips(leadPipRow, leadPips, Palette.Sun);
                 capLabel.text = "GOAL " + loop.ringOutGoal;
                 Show("BLAST OFF!", Palette.Sun);
                 foreach (var f in feed) { f.text.text = ""; f.chip.SetActive(false); }
                 lastPct = -1;
-                nameTag.text = loop.TeamCount == 0 ? loop.player.displayName.ToUpper() : "YOU  /  BLUE";
+                nameTag.text = loop.TeamCount == 0 ? loop.player.displayName.ToUpper() : "YOU  /  " + GameLoop.TeamNames[loop.player.Team];
                 for (int i = 0; i < loop.TeamCount; i++)
                 {
                     var card = (RectTransform)teamPoints[i].transform.parent;
@@ -901,6 +918,7 @@ namespace BlastBros
         {
             if (loop == null) return;
 
+            if (networkPanel && networkPanel.activeSelf) RefreshNetwork();
             if (editor != null && editor.IsOpen) editor.UpdateView();
             if (hudGroup.gameObject.activeSelf) UpdateHud();
 
@@ -971,9 +989,9 @@ namespace BlastBros
             {
                 for (int i = 0; i < loop.TeamCount; i++)
                     teamPoints[i].text = GameLoop.TeamNames[i] + "  " + loop.TeamScore(i);
-                leadLabel.text = "BLUE TEAM";
-                leadScore.text = loop.TeamScore(0).ToString();
-                SetPips(leadPips, loop.TeamScore(0));
+                leadLabel.text = GameLoop.TeamNames[p.Team] + " TEAM";
+                leadScore.text = loop.TeamScore(p.Team).ToString();
+                SetPips(leadPips, loop.TeamScore(p.Team));
             }
             else if (lead == null || lead.Score == 0)
             {

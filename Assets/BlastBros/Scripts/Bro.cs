@@ -7,7 +7,7 @@ namespace BlastBros
     // and ring-outs. A PlayerBrain or BotBrain fills in the input fields each frame.
     [RequireComponent(typeof(CharacterController))]
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-    public class Bro : MonoBehaviour
+    public partial class Bro : MonoBehaviour
     {
         public static readonly List<Bro> All = new List<Bro>();
 
@@ -124,6 +124,7 @@ namespace BlastBros
         void Update()
         {
             var loop = GameLoop.Instance;
+            if (loop != null && loop.IsGuest) { FollowHost(); return; }
             if (loop != null && loop.Paused) return;
 
             if (!Alive)

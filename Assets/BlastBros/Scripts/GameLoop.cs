@@ -47,6 +47,28 @@ namespace BlastBros
         public RunState State { get; private set; } = RunState.Ready;
         public bool Paused { get; private set; }
         public float TimeLeft { get; private set; }
+        internal MatchSession Network { get; private set; }
+        internal SteamRoom Steam { get; private set; }
+        internal bool IsGuest => Network?.Guest == true;
+        internal bool MenuOpen => Paused || Network?.MenuOpen == true;
+        internal MatchSession NewSession() => Network = new MatchSession(this);
+
+        internal void Disconnect(string reason = null)
+        {
+            Network?.Dispose();
+            Network = null;
+            if (State == RunState.Running)
+            {
+                Restart();
+                return;
+            }
+            if (Hud.Instance) Hud.Instance.NetworkClosed(reason);
+        }
+
+        internal void ApplyClock(float seconds) => TimeLeft = seconds;
+        internal void ApplyTeamScore(int team, int score) => teamScores[team] = score;
+        internal void RemoteRingOut(Bro victim, Bro credit) => RingedOut?.Invoke(victim, credit);
+        internal void FinishGuest() => Set(AheadAtTimeout() ? RunState.Won : RunState.Lost);
 
         public event System.Action<RunState> StateChanged;
         public event System.Action<bool> PauseChanged;
@@ -82,6 +104,8 @@ namespace BlastBros
 
         void OnDestroy()
         {
+            Network?.Dispose();
+            Steam?.Dispose();
             arenas?.Dispose();
             if (GravityRingMaterial) Destroy(GravityRingMaterial);
             if (Instance == this) Instance = null;
@@ -93,6 +117,8 @@ namespace BlastBros
             if (player) player.gameObject.SetActive(false);
             foreach (var b in bots) if (b) b.ResetForRun();
             SetTitleCamera(true);
+            if (DedicatedServer.Requested) DedicatedServer.Start(this);
+            else Steam = new SteamRoom(this);
         }
 
         void Update()
@@ -107,7 +133,9 @@ namespace BlastBros
                 return;
             }
 #endif
-            if (State != RunState.Running || Paused) return;
+            Steam?.Tick();
+            Network?.Tick();
+            if (State != RunState.Running || Paused || IsGuest) return;
             TimeLeft -= Time.deltaTime;
             if (TimeLeft <= 0f)
             {
@@ -115,6 +143,8 @@ namespace BlastBros
                 if (AheadAtTimeout()) Win(); else Lose();
             }
         }
+
+        void LateUpdate() => Network?.LateTick();
 
         public IEnumerable<Bro> AllBros()
         {
@@ -169,8 +199,11 @@ namespace BlastBros
         public void StartRun()
         {
             if (State != RunState.Ready) return;
-            SaveRules();
-            arenas.Remember();
+            if (Network == null || Network.Hosting && !Network.Dedicated)
+            {
+                SaveRules();
+                arenas.Remember();
+            }
             ResetArena();
             if (player) player.gameObject.SetActive(true);
             AssembleRoster();
@@ -193,7 +226,13 @@ namespace BlastBros
 
         public void SetPaused(bool paused)
         {
-            if (State != RunState.Running || Paused == paused) return;
+            if (State != RunState.Running || MenuOpen == paused) return;
+            if (Network?.Live == true)
+            {
+                Network.MenuOpen = paused;
+                PauseChanged?.Invoke(paused);
+                return;
+            }
             Paused = paused;
             Time.timeScale = paused ? 0f : 1f;
             PauseChanged?.Invoke(paused);
@@ -213,7 +252,7 @@ namespace BlastBros
 
         public void ReportRingOut(Bro victim, Bro credit)
         {
-            if (State != RunState.Running || Paused || !victim) return;
+            if (State != RunState.Running || Paused || !victim || IsGuest) return;
             if (credit == victim || victim.AlliedWith(credit)) credit = null;
             victim.Falls++;
             if (credit)

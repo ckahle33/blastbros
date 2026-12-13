@@ -22,6 +22,7 @@ namespace BlastBros
 
         void Awake()
         {
+            if (DedicatedServer.Requested) { enabled = false; return; }
             voices = new AudioSource[29];
             levels = new float[voices.Length];
             for (int i = 0; i < voices.Length; i++)
